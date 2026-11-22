@@ -2627,6 +2627,28 @@ def post_neon_execute():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+@app.route('/api/neon/candlesticks', methods=['GET'])
+def get_neon_candlesticks():
+    """NEON Top 25 Candlestick Confluence Engine & Decision Gate Audit."""
+    try:
+        from src.quant.neon_candlesticks import scan_neon_candlestick_universe
+        symbol = str(request.args.get("symbol", "BTCUSDT")).upper().strip()
+        interval = str(request.args.get("interval", "1h")).lower().strip()
+        mode = str(request.args.get("mode", "VETO_CONFIRM")).upper().strip()
+        include_benchmarks = request.args.get("include_benchmarks", "true").lower() != "false"
+
+        scan = scan_neon_candlestick_universe(
+            symbol=symbol,
+            interval=interval,
+            active_mode=mode,
+            include_benchmarks=include_benchmarks
+        )
+        return jsonify({"success": True, "candlesticks": scan})
+    except Exception as e:
+        logger.error("Error in /api/neon/candlesticks: %s", e)
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
 @app.route('/api/bot/paper-report', methods=['GET'])
 def get_paper_report():
     """Return comprehensive paper trading performance audit and win/loss records."""
