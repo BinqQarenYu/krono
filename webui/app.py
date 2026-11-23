@@ -1082,6 +1082,8 @@ def get_macro_overview():
         if aws_bridge and aws_bridge.is_connected():
             try:
                 cached_st = getattr(aws_bridge, "_cached_live_status", None)
+                if not cached_st and latest_live_account:
+                    cached_st = {"live_account": latest_live_account, "connected": True}
                 if cached_st and isinstance(cached_st, dict) and cached_st.get("live_account"):
                     live_account = dict(cached_st.get("live_account") or {})
                     live_account["connected"] = bool(cached_st.get("connected", True))
@@ -1177,6 +1179,7 @@ live_trading_last_scan = None
 live_trading_next_scan_time = None
 live_last_cycle_summary = None
 live_account_lock = threading.Lock()
+latest_live_account = {}
 
 # Gemini Meta-Strategy Arbiter (Google Gemini Free Tier)
 gemini_arbiter = GeminiStrategyArbiter()
