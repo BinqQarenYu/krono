@@ -39,6 +39,7 @@ CORS(app)
 tokenizer = None
 model = None
 predictor = None
+aws_bridge = None
 
 # Auto-start AWS Telemetry Bridge (Zero-Whitelist Relay to 13.63.158.94)
 try:
@@ -3590,25 +3591,30 @@ def receive_telemetry_push():
         # 2. Persist pushed quota state directly to local data/aws_trade_quota.json
         if "quota_state" in data and isinstance(data["quota_state"], dict):
             try:
-                q_path = os.path.join(WORKSPACE_ROOT, "data", "aws_trade_quota.json")
-                with open(q_path, "w", encoding="utf-8") as f:
+                q_path = os.path.join(DATA_DIR, "aws_trade_quota.json")
+                tmp_q = q_path + ".tmp"
+                with open(tmp_q, "w", encoding="utf-8") as f:
                     json.dump(data["quota_state"], f, indent=2)
+                os.replace(tmp_q, q_path)
             except Exception as q_err:
                 logger.debug("Error writing pushed quota_state: %s", q_err)
 
         # 3. Persist pushed bot positions registry
         if "bot_positions" in data and isinstance(data["bot_positions"], dict):
             try:
-                reg_path = os.path.join(WORKSPACE_ROOT, "data", "bot_positions_registry.json")
-                with open(reg_path, "w", encoding="utf-8") as f:
+                reg_path = os.path.join(DATA_DIR, "bot_positions_registry.json")
+                tmp_reg = reg_path + ".tmp"
+                with open(tmp_reg, "w", encoding="utf-8") as f:
                     json.dump({"positions": data["bot_positions"], "orders": data.get("bot_orders", {})}, f, indent=2)
+                os.replace(tmp_reg, reg_path)
             except Exception as p_err:
                 logger.debug("Error writing pushed bot_positions: %s", p_err)
 
         # 4. Update local bot_settings with live account summary
         if "live_account" in data and isinstance(data["live_account"], dict):
             with live_account_lock:
-                latest_live_account.update(data["live_account"])
+                if "latest_live_account" in globals() and isinstance(globals()["latest_live_account"], dict):
+                    globals()["latest_live_account"].update(data["live_account"])
                 _save_bot_settings()
 
         return jsonify({"success": True, "message": "Pushed telemetry accepted and synced to PC"})
