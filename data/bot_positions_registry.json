@@ -1,8 +1,9 @@
 {
   "positions": {
-    "BTCUSDT": "NEON",
     "ETHUSDT": "NEON",
-    "LINKUSDT": "NEON"
+    "BTCUSDT": "NEON",
+    "SOLUSDT": "NEON",
+    "BNBUSDT": "NEON"
   },
   "orders": {}
 }

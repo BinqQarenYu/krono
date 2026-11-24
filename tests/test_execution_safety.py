@@ -190,3 +190,21 @@ def test_purge_orphaned_algo_orders():
     assert "SUIUSDT" in purged
     assert "BTCUSDT" not in purged
     assert "DOGEUSDT" not in purged
+
+
+def test_non_aws_instance_live_execution_blocked(monkeypatch):
+    """Ensure non-AWS instances (e.g. PC) are hard-blocked from trading real live capital."""
+    monkeypatch.setenv("KRONOS_INSTANCE_TAG", "PC")
+    mock_risk = MagicMock()
+    mock_decision = MagicMock()
+    mock_decision.approved = True
+    mock_risk.evaluate_trade.return_value = mock_decision
+    executor = BinanceAtomicExecutor(dry_run=False, api_key="test", secret_key="test", risk_engine=mock_risk)
+    ticket = _make_ticket(side="BUY", entry=Decimal("2000.00"), sl=Decimal("1950.00"), tp=Decimal("2100.00"))
+    
+    mock_pstate = MagicMock()
+    mock_msnap = MagicMock()
+    pos = executor.submit_live_bracket_order(ticket, portfolio_state=mock_pstate, market_snapshot=mock_msnap)
+    assert pos.state == PositionState.REJECTED
+    assert "NON_AWS_LIVE_EXECUTION_BLOCKED" in (pos.close_reason or "")
+

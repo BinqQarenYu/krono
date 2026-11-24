@@ -150,6 +150,7 @@ raw_trade_cap = os.getenv("KRONOS_LIVE_TRADE_CAP", "8").strip()
 live_trade_cap: Optional[int] = int(raw_trade_cap) if raw_trade_cap.isdigit() else 8
 live_session_trades: int = 0
 live_cap_reached_utc: Optional[datetime.datetime] = None
+trading_expires_utc: Optional[datetime.datetime] = None
 sole_live_engine: str = "NEON_V1"
 scan_interval_sec = int(os.getenv("KRONOS_SCAN_INTERVAL", "60"))
 last_scan_utc: Optional[datetime.datetime] = None
@@ -175,6 +176,7 @@ def _save_quota_state() -> None:
             "live_trade_cap": live_trade_cap,
             "live_session_trades": live_session_trades,
             "live_cap_reached_utc": live_cap_reached_utc.isoformat() if live_cap_reached_utc else None,
+            "trading_expires_utc": trading_expires_utc.isoformat() if trading_expires_utc else None,
             "sole_live_engine": sole_live_engine,
             "scan_interval_sec": scan_interval_sec,
             "contra_mode": getattr(quant_bot, "contra_mode", False),
@@ -189,7 +191,7 @@ def _save_quota_state() -> None:
 
 
 def _load_quota_state() -> None:
-    global live_trading_enabled, live_trade_cap, live_session_trades, live_cap_reached_utc, sole_live_engine, scan_interval_sec
+    global live_trading_enabled, live_trade_cap, live_session_trades, live_cap_reached_utc, trading_expires_utc, sole_live_engine, scan_interval_sec
     if not os.path.exists(QUOTA_STATE_PATH):
         return
     try:
@@ -204,13 +206,26 @@ def _load_quota_state() -> None:
         if "live_trading_enabled" in d:
             live_trading_enabled = bool(d["live_trading_enabled"])
         if "live_trade_cap" in d:
-            live_trade_cap = int(d["live_trade_cap"]) if d["live_trade_cap"] is not None else 50
+            cap_val = d["live_trade_cap"]
+            if cap_val is None or str(cap_val).lower() in ("none", "null", "0", "-1", "unlimited", "unli"):
+                live_trade_cap = None
+            else:
+                live_trade_cap = int(cap_val) if int(cap_val) > 0 else None
         if "live_session_trades" in d:
             live_session_trades = max(0, int(d["live_session_trades"]))
         if d.get("live_cap_reached_utc"):
             live_cap_reached_utc = datetime.datetime.fromisoformat(d["live_cap_reached_utc"])
+        if d.get("trading_expires_utc"):
+            try:
+                trading_expires_utc = datetime.datetime.fromisoformat(d["trading_expires_utc"])
+            except Exception:
+                trading_expires_utc = None
+        # Safety invariant: if 5-day session expired, halt
+        if trading_expires_utc is not None and datetime.datetime.now(datetime.timezone.utc) >= trading_expires_utc:
+            live_trading_enabled = False
+            logger.info("[AUTOPILOT MEMORY] 5-day trading session expired at %s. Enforcing STANDBY_PAUSED.", trading_expires_utc.isoformat())
         # Safety invariant: if cap already reached, enforce STANDBY_PAUSED
-        if live_trade_cap is not None and live_session_trades >= live_trade_cap:
+        elif live_trade_cap is not None and live_session_trades >= live_trade_cap:
             live_trading_enabled = False
 
         if not live_trading_enabled:
@@ -269,6 +284,7 @@ def push_telemetry_to_pc(custom_event: Optional[str] = None) -> bool:
                 "live_trade_cap": live_trade_cap,
                 "live_session_trades": live_session_trades,
                 "live_cap_reached_utc": live_cap_reached_utc.isoformat() if live_cap_reached_utc else None,
+                "trading_expires_utc": trading_expires_utc.isoformat() if trading_expires_utc else None,
                 "sole_live_engine": sole_live_engine,
                 "scan_interval_sec": scan_interval_sec,
                 "contra_mode": getattr(quant_bot, "contra_mode", False),
@@ -293,6 +309,13 @@ def push_telemetry_to_pc(custom_event: Optional[str] = None) -> bool:
 
 
 def _has_trade_quota_remaining() -> bool:
+    global live_trading_enabled
+    if trading_expires_utc is not None:
+        if datetime.datetime.now(datetime.timezone.utc) >= trading_expires_utc:
+            logger.info("[EXPIRATION] 5-day active trading period has ended (%s). Halting live trading.", trading_expires_utc.isoformat())
+            live_trading_enabled = False
+            _save_quota_state()
+            return False
     if live_trade_cap is None:
         return True
     return live_session_trades < live_trade_cap
@@ -950,7 +973,11 @@ def execute_neon_cycle():
             tp_px = Decimal(str(t_info.get("take_profit", entry_px * Decimal("1.03"))))
             raw_qty = Decimal(str(t_info.get("quantity", Decimal("0.001"))))
             raw_notional = Decimal(str(t_info.get("notional_usd", entry_px * raw_qty)))
-            lev = int(Decimal(str(neon_cfg.get("max_leverage", 3.5))))
+            sl_dist_pct = abs(entry_px - sl_px) / entry_px if entry_px > Decimal("0") else Decimal("0.015")
+            req_lev = int(Decimal(str(neon_cfg.get("max_leverage", 3.5))))
+            # Institutional Invariant L#25: leveraged SL ROI must not exceed 6.0% (0.06)
+            max_allowed_lev = int(Decimal("0.058") / sl_dist_pct) if sl_dist_pct > Decimal("0") else req_lev
+            lev = max(1, min(req_lev, max_allowed_lev))
 
             # Resolve exchange symbol precision & lot sizing constraints
             price_prec, qty_prec = quant_bot.executor._resolve_symbol_precision(sym)
@@ -986,7 +1013,7 @@ def execute_neon_cycle():
                 quantity=qty,
                 notional_usd=notional,
                 effective_leverage=lev,
-                risk_budget_usd=equity * Decimal("0.015"),
+                risk_budget_usd=equity * Decimal(str(float(neon_cfg.get("risk_per_trade_pct", 2.5)) / 100.0)),
                 reward_risk_ratio=Decimal("2.0"),
                 net_expected_gain_pct=Decimal("0.02"),
                 is_scalp=False,
@@ -1195,7 +1222,7 @@ def scalper_status():
 
 @app.route('/api/live/toggle', methods=['POST'])
 def toggle_live():
-    global live_trading_enabled, live_trade_cap, live_session_trades, live_cap_reached_utc, sole_live_engine, scan_interval_sec
+    global live_trading_enabled, live_trade_cap, live_session_trades, live_cap_reached_utc, trading_expires_utc, sole_live_engine, scan_interval_sec
     data = request.get_json(silent=True) or {}
     with state_lock:
         if "sole_live_engine" in data:
@@ -1204,7 +1231,16 @@ def toggle_live():
             scan_interval_sec = max(10, int(data["interval_seconds"]))
         if "trade_cap" in data:
             cap_val = data["trade_cap"]
-            live_trade_cap = int(cap_val) if cap_val is not None and int(cap_val) > 0 else 50
+            if cap_val is None or str(cap_val).lower() in ("none", "null", "0", "-1", "unlimited", "unli"):
+                live_trade_cap = None
+            else:
+                live_trade_cap = int(cap_val) if int(cap_val) > 0 else None
+        if "duration_days" in data:
+            d_days = float(data["duration_days"])
+            trading_expires_utc = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=d_days)
+        elif "trading_expires_utc" in data:
+            exp_val = data["trading_expires_utc"]
+            trading_expires_utc = datetime.datetime.fromisoformat(exp_val) if exp_val else None
         if data.get("reset_trade_count") or data.get("reset_quota"):
             live_session_trades = 0
             live_cap_reached_utc = None
@@ -1221,10 +1257,11 @@ def toggle_live():
         "live_trading_enabled": live_trading_enabled,
         "trade_cap": live_trade_cap,
         "session_trades": live_session_trades,
+        "trading_expires_utc": trading_expires_utc.isoformat() if trading_expires_utc else None,
         "sole_live_engine": sole_live_engine,
         "interval_seconds": scan_interval_sec,
         "message": f"AWS Live Trading {'ACTIVATED' if live_trading_enabled else 'PAUSED'}"
-                   + (f" (Auto-Pause Cap: {live_session_trades}/{live_trade_cap} trades)." if live_trade_cap else ".")
+                   + (f" (Unlimited Trades for 5 Days until {trading_expires_utc.isoformat()})." if live_trade_cap is None and trading_expires_utc else (f" (Auto-Pause Cap: {live_session_trades}/{live_trade_cap} trades)." if live_trade_cap else "."))
     })
 
 @app.route('/api/live/flatten', methods=['POST'])

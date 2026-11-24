@@ -47,5 +47,12 @@
     "trade_cap": 5,
     "recipient": "",
     "status": "RECORDED_NO_SMTP_CREDENTIALS"
+  },
+  {
+    "timestamp_utc": "2026-11-22 18:42:39 UTC",
+    "session_trades": 5,
+    "trade_cap": 5,
+    "recipient": "",
+    "status": "RECORDED_NO_SMTP_CREDENTIALS"
   }
 ]

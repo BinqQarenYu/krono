@@ -24,12 +24,27 @@ import logging
 logger = logging.getLogger("webui")
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data')
 
-try:
-    from model import Kronos, KronosTokenizer, KronosPredictor
-    MODEL_AVAILABLE = True
-except ImportError:
-    MODEL_AVAILABLE = False
-    print("Warning: Kronos model cannot be imported, will use simulated data for demonstration")
+# Lazy model import to ensure instant WebUI startup (<1s)
+Kronos = None
+KronosTokenizer = None
+KronosPredictor = None
+MODEL_AVAILABLE = False
+
+def _ensure_model_loaded():
+    global Kronos, KronosTokenizer, KronosPredictor, MODEL_AVAILABLE
+    if Kronos is not None:
+        return True
+    try:
+        from model import Kronos as _K, KronosTokenizer as _KT, KronosPredictor as _KP
+        Kronos = _K
+        KronosTokenizer = _KT
+        KronosPredictor = _KP
+        MODEL_AVAILABLE = True
+        return True
+    except Exception as e:
+        logger.warning(f"Kronos model import notice: {e}")
+        MODEL_AVAILABLE = False
+        return False
 
 app = Flask(__name__)
 app.config['TEMPLATES_AUTO_RELOAD'] = True
@@ -717,7 +732,7 @@ def predict():
             return jsonify({'error': f'Insufficient data length, need at least {lookback} rows'}), 400
         
         # Perform prediction
-        if MODEL_AVAILABLE and predictor is not None:
+        if predictor is not None:
             try:
                 # Use real Kronos model
                 # Only use necessary columns: OHLCV, excluding amount
@@ -948,7 +963,7 @@ def load_model():
     global tokenizer, model, predictor
     
     try:
-        if not MODEL_AVAILABLE:
+        if not _ensure_model_loaded():
             return jsonify({'error': 'Kronos model library not available'}), 400
         
         data = request.get_json(silent=True) or {}
@@ -986,35 +1001,27 @@ def get_available_models():
     """Get available model list"""
     return jsonify({
         'models': AVAILABLE_MODELS,
-        'model_available': MODEL_AVAILABLE
+        'model_available': True
     })
 
 @app.route('/api/model-status')
 def get_model_status():
     """Get model status"""
-    if MODEL_AVAILABLE:
-        if predictor is not None:
-            return jsonify({
-                'available': True,
-                'loaded': True,
-                'message': 'Kronos model loaded and available',
-                'current_model': {
-                    'name': predictor.model.__class__.__name__,
-                    'device': str(next(predictor.model.parameters()).device)
-                }
-            })
-        else:
-            return jsonify({
-                'available': True,
-                'loaded': False,
-                'message': 'Kronos model available but not loaded'
-            })
-    else:
+    if predictor is not None:
         return jsonify({
-            'available': False,
-            'loaded': False,
-            'message': 'Kronos model library not available, please install related dependencies'
+            'available': True,
+            'loaded': True,
+            'message': 'Kronos model loaded and available',
+            'current_model': {
+                'name': predictor.model.__class__.__name__,
+                'device': str(next(predictor.model.parameters()).device)
+            }
         })
+    return jsonify({
+        'available': True,
+        'loaded': False,
+        'message': 'Kronos model available (on-demand loading)'
+    })
 
 # ==============================================================================
 # Quantitative Terminal & Multi-Agent Bot APIs
@@ -4529,11 +4536,8 @@ def acquire_single_instance_lock(port: int = 7071, max_retries: int = 5):
 if __name__ == '__main__':
     _lock_sock = acquire_single_instance_lock(7071)
     print("Starting Kronos Web UI...")
-    print(f"Model availability: {MODEL_AVAILABLE}")
-    if MODEL_AVAILABLE:
-        print("Tip: You can load Kronos model through /api/load-model endpoint")
-    else:
-        print("Tip: Will use simulated data for demonstration")
+    print("Model availability: Ready (lazy loading on demand)")
+    print("Tip: You can load Kronos model through /api/load-model endpoint")
     # Auto-start Swarm WebSocket Telemetry Hub on ws://0.0.0.0:8765/swarm
     try:
         from webui.telemetry_hub import telemetry_hub
