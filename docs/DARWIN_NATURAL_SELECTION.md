@@ -39,7 +39,7 @@ Every Arena asset is mapped onto two synchronized planes (**Micro `1m/5m`** and 
 - Physics & State Machine: `src/quant/darwin/regime_features.py`, `src/quant/darwin/hysteresis_sm.py`
 - Two-Tier Arena & Stream Guard: `src/quant/darwin/universe_rotator.py`, `src/quant/darwin/stream_guard.py`
 - PC-Only MAP-Elites Evolution: `src/quant/darwin/genome_archive.py`, `src/quant/darwin/evolution_engine.py`
-- Multi-Species Router & Surgical Hooks: `src/quant/darwin/habitat_router.py`, `src/quant/darwin/live_arena_daemon.py` (zero-REST-weight `!ticker@arr` WS daemon + `DarwinFileSnapshotRouter` for `tiger_worker.py` + `DarwinCompositeRegimeFilter` for HVN), wired live into `webui/app.py` (`quant_bot`, `apex_scalper`, `_get_hvn_engine`, and `AlphaDashboardRuntime`).
+- Multi-Species Router & Surgical Hooks: `src/quant/darwin/habitat_router.py`, `src/quant/darwin/live_arena_daemon.py` (zero-REST-weight `!bookTicker` L1 WS daemon + `DarwinFileSnapshotRouter` for `tiger_worker.py` + `DarwinCompositeRegimeFilter` for HVN), wired live into `webui/app.py` (`quant_bot`, `apex_scalper`, `_get_hvn_engine`, and `AlphaDashboardRuntime`).
 - Dedicated WebUI Frontend (`/darwin-arena`): `webui/darwin_blueprint.py`, `webui/templates/darwin_arena.html`, `webui/static/css/darwin_arena.css`, `webui/static/js/darwin_arena.js` — live 2D `(x_t, y_t)` 4-Cell Grid Canvas, 50 → 12 Funnel Table, Non-NEON Bot Alignment & ALPHA Sync panel, Stream Guard, MAP-Elites Champions, and 1-click `ENFORCE` / `ADVISORY` mode switch (linked in `webui/templates/index.html` and `/alpha-brain`).
 
 ```bash

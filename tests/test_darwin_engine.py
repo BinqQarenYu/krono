@@ -797,3 +797,33 @@ def test_live_darwin_daemon_blueprint_file_router_and_alpha_alignment(tmp_path):
     r_ask = client.post("/api/alpha/ask", json={"question": "What is Darwin seeing?", "provider": "OLLAMA"})
     assert r_ask.status_code == 200
     assert "has darwin=True" in r_ask.get_json()["message"]["body"]
+
+
+def test_darwin_live_book_ticker_batch_ingestion(tmp_path):
+    """Verifies zero-REST-weight !bookTicker batch ingestion, TradFi exclusion (Lesson #56), and BTC 1m tide."""
+    from src.quant.darwin.live_arena_daemon import DarwinLiveArenaDaemon
+
+    snap_file = str(tmp_path / "darwin_book_state.json")
+    daemon = DarwinLiveArenaDaemon(state_path=snap_file, enforcement_mode="ADVISORY")
+
+    base_ms = 1_796_675_000_000
+    for i in range(60):
+        btc_b = Decimal("68000.0") + Decimal(i) * Decimal("5.0")
+        eth_b = Decimal("3100.0") + Decimal(i) * Decimal("1.2")
+        batch = {
+            "BTCUSDT": {"s": "BTCUSDT", "b": str(btc_b), "B": "8.0", "a": str(btc_b + Decimal("0.1")), "A": "2.0", "u": 100 + i},
+            "ETHUSDT": {"s": "ETHUSDT", "b": str(eth_b), "B": "40.0", "a": str(eth_b + Decimal("0.1")), "A": "10.0", "u": 200 + i},
+            "SOXLUSDT": {"s": "SOXLUSDT", "b": "30.00", "B": "5000", "a": "30.01", "A": "5000", "u": 300 + i},
+            "XAUUSDT": {"s": "XAUUSDT", "b": "2700.0", "B": "100", "a": "2700.1", "A": "100", "u": 400 + i},
+            "DUSTUSDT": {"s": "DUSTUSDT", "b": "0.10", "B": "100", "a": "0.101", "A": "100", "u": 500 + i},
+        }
+        ing = daemon.ingest_book_ticker_batch(batch, now_ms=base_ms + i * 2000)
+        assert ing == 2  # Only BTCUSDT & ETHUSDT qualify; TradFi & low-depth dust rejected
+
+    assert "SOXLUSDT" not in daemon.router.rotator.slots
+    assert "XAUUSDT" not in daemon.router.rotator.slots
+    assert "DUSTUSDT" not in daemon.router.rotator.slots
+    assert daemon.router.btc_1m_return_pct > Decimal("0")
+    daemon.advance_bar_now()
+    assert len(daemon.router.rotator.execution_ring_symbols()) >= 1
+    assert os.path.exists(snap_file)
