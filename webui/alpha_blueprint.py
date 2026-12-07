@@ -33,11 +33,13 @@ class AlphaDashboardRuntime:
         ai_router: Optional[AlphaAIRouter] = None,
         data_dir: Optional[str] = None,
         auto_start_worker: bool = False,
+        darwin_daemon: Optional[Any] = None,
     ):
         self.arena = arena or AlphaSelfPlayArena()
         self.replay_buffer = replay_buffer or AlphaReplayBuffer()
         self.broker = broker or RealisticPaperBroker()
         self.ai_router = ai_router or AlphaAIRouter(messages_log_path="data/alpha_messages.jsonl")
+        self.darwin_daemon = darwin_daemon
         root_data = data_dir or os.path.join(
             os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data"
         )
@@ -68,12 +70,27 @@ class AlphaDashboardRuntime:
             exp_delta = str(champ_manifest.oos_expectancy_pct)
 
         scoreboard = compute_north_star_scoreboard(self.arena, self.replay_buffer, self.broker)
+        darwin_summary = None
+        if self.darwin_daemon is not None:
+            dw = self.darwin_daemon.build_dashboard_payload()
+            darwin_summary = {
+                "ws_connected": dw["ws_connected"],
+                "enforcement_mode": dw["enforcement_mode"],
+                "enforcement_active": dw["enforcement_active"],
+                "btc_tide_1m_pct": dw["btc_tide_1m_pct"],
+                "active_arena_count": dw["funnel"]["active_arena_count"],
+                "execution_ring_count": dw["funnel"]["execution_ring_count"],
+                "execution_ring_symbols": dw["funnel"]["execution_ring_symbols"],
+                "cell_counts": dw["funnel"]["cell_counts"],
+                "stream_guard_zone": dw["stream_guard"]["zone"],
+            }
         return {
             "training_paused": self.arena.training_paused,
             "worker_cycles": self.worker.cycle_count,
             "hydration_stats": self.worker.hydration_stats,
             "last_cycle_result": self.worker.last_cycle_result,
             "north_star": scoreboard,
+            "darwin_alignment": darwin_summary,
             "active_champion": champ_manifest.to_dict(),
             "prior_expectancy_pct": prior_exp,
             "expectancy_delta_pct": exp_delta,
@@ -96,9 +113,10 @@ class AlphaDashboardRuntime:
 def create_alpha_blueprint(
     runtime: Optional[AlphaDashboardRuntime] = None,
     auto_start_worker: bool = True,
+    darwin_daemon: Optional[Any] = None,
 ) -> Blueprint:
     """Factory creating an isolated Flask Blueprint for /alpha-brain and /api/alpha/*."""
-    rt = runtime or AlphaDashboardRuntime(auto_start_worker=auto_start_worker)
+    rt = runtime or AlphaDashboardRuntime(auto_start_worker=auto_start_worker, darwin_daemon=darwin_daemon)
     bp = Blueprint("alpha_brain", __name__)
     bp.alpha_runtime = rt  # type: ignore[attr-defined]
 
@@ -139,6 +157,12 @@ def create_alpha_blueprint(
             "self_play_cycles": rt.worker.cycle_count,
             "training_paused": rt.arena.training_paused,
         }
+        if rt.darwin_daemon is not None:
+            dw = rt.darwin_daemon.build_dashboard_payload()
+            ctx["darwin_mode"] = dw["enforcement_mode"]
+            ctx["darwin_ring_symbols"] = dw["funnel"]["execution_ring_symbols"][:8]
+            ctx["darwin_cells"] = dw["funnel"]["cell_counts"]
+            ctx["darwin_btc_tide_1m"] = dw["btc_tide_1m_pct"]
         reply = rt.ai_router.ask_alpha(question, ctx, prefer_gemini=prefer_gemini)
         return jsonify({"message": reply.to_dict(), "provider_health": rt.ai_router.get_provider_health()})
 

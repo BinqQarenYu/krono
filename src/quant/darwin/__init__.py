@@ -52,6 +52,11 @@ from src.quant.darwin.habitat_router import (
     DarwinCellBRegimeFilter,
     DarwinHabitatRouter,
 )
+from src.quant.darwin.live_arena_daemon import (
+    DarwinCompositeRegimeFilter,
+    DarwinFileSnapshotRouter,
+    DarwinLiveArenaDaemon,
+)
 
 __all__ = [
     "ArenaConfig",
@@ -62,8 +67,11 @@ __all__ = [
     "BotSpecies",
     "DarwinAuditLogger",
     "DarwinCellBRegimeFilter",
+    "DarwinCompositeRegimeFilter",
     "DarwinEvolutionEngine",
+    "DarwinFileSnapshotRouter",
     "DarwinHabitatRouter",
+    "DarwinLiveArenaDaemon",
     "DarwinMasterConfig",
     "DarwinUniverseRotator",
     "EvolutionConfig",

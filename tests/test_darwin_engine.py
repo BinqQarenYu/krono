@@ -717,3 +717,83 @@ def test_multi_species_habitat_exclusivity_and_neon_isolation():
     prey_syms = [p.symbol for p in top_prey]
     assert "SOLUSDT" in prey_syms
     assert "ADAUSDT" not in prey_syms  # Cell B excluded from Tiger!
+
+
+# ==============================================================================
+# 8. Live Darwin Daemon, /darwin-arena Blueprint & ALPHA Brain Alignment
+# ==============================================================================
+
+def test_live_darwin_daemon_blueprint_file_router_and_alpha_alignment(tmp_path):
+    from flask import Flask
+    import os
+    from src.quant.darwin import (
+        DarwinFileSnapshotRouter,
+        DarwinLiveArenaDaemon,
+    )
+    from webui.darwin_blueprint import create_darwin_blueprint
+    from webui.alpha_blueprint import AlphaDashboardRuntime, create_alpha_blueprint
+    from src.quant.alpha import AIRouterConfig, AlphaAIRouter
+
+    snap_file = str(tmp_path / "darwin_arena_state.json")
+    daemon = DarwinLiveArenaDaemon(state_path=snap_file, enforcement_mode="ADVISORY")
+
+    # Simulate 60 consecutive !ticker@arr WS frames for BTCUSDT & SOLUSDT
+    base_ms = 1_700_000_000_000
+    for i in range(60):
+        ts = base_ms + i * 2000
+        tickers = [
+            {"s": "BTCUSDT", "c": str(60000 + i * 5), "h": "61500", "l": "59000", "P": "3.2", "q": "15000000000"},
+            {"s": "SOLUSDT", "c": str(100 + i * 0.08), "h": "106", "l": "96", "P": "6.5", "q": "4000000000"},
+            {"s": "NVDAUSDT", "c": "130", "h": "132", "l": "128", "P": "1.5", "q": "900000000"},  # NEON TradFi excluded
+        ]
+        ing = daemon.ingest_ticker_array(tickers, now_ms=ts)
+        assert ing >= 2
+
+    # BTCUSDT must have exact 60 points (no double-append bug!)
+    assert len(daemon._price_history["BTCUSDT"]) == 60
+    assert "NVDAUSDT" not in daemon.router.rotator.slots
+
+    daemon.advance_bar_now()
+    assert len(daemon.router.rotator.execution_ring_symbols()) >= 1
+
+    # Flask test client for BOTH /darwin-arena and aligned /alpha-brain
+    ai_router = AlphaAIRouter(
+        config=AIRouterConfig(gemini_api_key="", ollama_model="qwen3:4b"),
+        ollama_caller=lambda p, _m: f"Aligned reply (has darwin={('darwin_cells' in p)})",
+    )
+    alpha_rt = AlphaDashboardRuntime(ai_router=ai_router, darwin_daemon=daemon, auto_start_worker=False)
+    app = Flask(
+        __name__,
+        template_folder=os.path.abspath("webui/templates"),
+        static_folder=os.path.abspath("webui/static"),
+    )
+    app.register_blueprint(create_darwin_blueprint(daemon=daemon, auto_start_ws=False))
+    app.register_blueprint(create_alpha_blueprint(runtime=alpha_rt, auto_start_worker=False))
+    client = app.test_client()
+
+    r_dw_html = client.get("/darwin-arena")
+    assert r_dw_html.status_code == 200
+    assert "NEON LIVE AIR-GAPPED" in r_dw_html.get_data(as_text=True)
+
+    r_dw_state = client.get("/api/darwin/state")
+    assert r_dw_state.status_code == 200
+    dw_json = r_dw_state.get_json()
+    assert dw_json["funnel"]["execution_ring_count"] >= 1
+    assert dw_json["bot_routing"]["NEON_LIVE"]["isolated"] is True
+
+    # Switch to ENFORCE mode -> cross-process DarwinFileSnapshotRouter reflects enforcement!
+    r_mode = client.post("/api/darwin/control/mode", json={"mode": "ENFORCE"})
+    assert r_mode.status_code == 200 and r_mode.get_json()["enforcement_active"] is True
+    file_router = DarwinFileSnapshotRouter(snap_file)
+    assert file_router.evaluate_habitat("UNKNOWNCOINUSDT", BotSpecies.STALKING_TIGER).approved is False
+
+    # ALPHA Brain receives live Darwin alignment in /api/alpha/state and Ask ALPHA
+    r_al_state = client.get("/api/alpha/state")
+    assert r_al_state.status_code == 200
+    al_json = r_al_state.get_json()
+    assert al_json["darwin_alignment"]["execution_ring_count"] >= 1
+    assert al_json["darwin_alignment"]["enforcement_mode"] == "ENFORCE"
+
+    r_ask = client.post("/api/alpha/ask", json={"question": "What is Darwin seeing?", "provider": "OLLAMA"})
+    assert r_ask.status_code == 200
+    assert "has darwin=True" in r_ask.get_json()["message"]["body"]

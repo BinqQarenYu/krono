@@ -67,6 +67,11 @@ function renderState(data) {
   const champ = data.active_champion || {};
   document.getElementById('hdr-gen').textContent = champ.generation_id || 'ALPHA_Gen_1';
   document.getElementById('hdr-elo').textContent = `ELO ${champ.elo_rating || '1200.00'}`;
+  const dwEl = document.getElementById('hdr-darwin');
+  if (dwEl && data.darwin_alignment) {
+    const da = data.darwin_alignment;
+    dwEl.textContent = `Darwin ${da.execution_ring_count}/12 · ${da.enforcement_mode}`;
+  }
   const stEl = document.getElementById('hdr-status');
   stEl.textContent = data.training_paused ? 'TRAINING PAUSED' : 'TRAINING ACTIVE';
   stEl.className = `pill ${data.training_paused ? 'pill-red' : 'pill-green'}`;

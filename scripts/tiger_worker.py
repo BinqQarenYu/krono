@@ -163,7 +163,13 @@ def run_aws_hygiene_check():
 def run_scan_once(cfg: TigerMasterConfig) -> None:
     """Execute a single live scan of Binance USD(S)-M Top 150 and print Hot Prey candidates."""
     logger.info("Initializing Live Tiger Sieve against Binance USD(S)-M public endpoint...")
-    scanner = TigerUniverseScanner(master_config=cfg, fetcher_func=fetch_live_binance_tickers)
+    from src.quant.darwin.live_arena_daemon import DarwinFileSnapshotRouter
+    darwin_snapshot_router = DarwinFileSnapshotRouter("data/darwin_arena_state.json")
+    scanner = TigerUniverseScanner(
+        master_config=cfg,
+        fetcher_func=fetch_live_binance_tickers,
+        darwin_router=darwin_snapshot_router,
+    )
     
     start_t = time.time()
     try:
@@ -211,7 +217,13 @@ def run_realtime_paper_trading(cfg: TigerMasterConfig, is_paper: bool = True, qu
     print(f"  Forensics Database: data/tiger_trades.db | Learning Rules: data/tiger_distilled_rules.json")
     print("=" * 92 + "\n")
 
-    scanner = TigerUniverseScanner(master_config=cfg, fetcher_func=fetch_live_binance_tickers)
+    from src.quant.darwin.live_arena_daemon import DarwinFileSnapshotRouter
+    darwin_snapshot_router = DarwinFileSnapshotRouter("data/darwin_arena_state.json")
+    scanner = TigerUniverseScanner(
+        master_config=cfg,
+        fetcher_func=fetch_live_binance_tickers,
+        darwin_router=darwin_snapshot_router,
+    )
     engine = TigerExecutionEngine(config=cfg)
     learning = TigerLearningEngine()
     capital_recycler = CapitalRecycler()

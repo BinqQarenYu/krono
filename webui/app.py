@@ -50,10 +50,20 @@ app = Flask(__name__)
 app.config['TEMPLATES_AUTO_RELOAD'] = True
 CORS(app)
 
-# Isolated #alpha-brain Blueprint (zero impact on live execution routes)
+# Shared Darwin Natural Selection Live Daemon (0 REST weight !ticker@arr WS; NEON air-gapped)
+darwin_daemon = None
+try:
+    from src.quant.darwin.live_arena_daemon import DarwinLiveArenaDaemon
+    from webui.darwin_blueprint import create_darwin_blueprint
+    darwin_daemon = DarwinLiveArenaDaemon(enforcement_mode="ADVISORY")
+    app.register_blueprint(create_darwin_blueprint(daemon=darwin_daemon, auto_start_ws=True))
+except Exception as _darwin_bp_err:
+    logger.warning(f"Darwin Arena Blueprint init notice: {_darwin_bp_err}")
+
+# Isolated #alpha-brain Blueprint (aligned directly to shared Darwin daemon; zero impact on live NEON)
 try:
     from webui.alpha_blueprint import create_alpha_blueprint
-    app.register_blueprint(create_alpha_blueprint())
+    app.register_blueprint(create_alpha_blueprint(darwin_daemon=darwin_daemon))
 except Exception as _alpha_bp_err:
     logger.warning(f"ALPHA Blueprint init notice: {_alpha_bp_err}")
 
@@ -1042,18 +1052,20 @@ from src.quant.gemini_strategy_arbiter import GeminiStrategyArbiter
 from src.quant.apex_scalper import ApexScalperEngine, ActiveScalpState
 from src.quant.quota_notifier import quota_mgr
 
-# Global singleton quant orchestrator
+# Global singleton quant orchestrator (aligned with shared Darwin Habitat Daemon)
 quant_bot = QuantBotOrchestrator(
     symbols_config=ALL_SUPPORTED_SYMBOLS,
     risk_config=DEFAULT_RISK_CONFIG,
-    executor=BinanceAtomicExecutor(dry_run=True, realistic_friction=True, symbols_config=ALL_SUPPORTED_SYMBOLS)
+    executor=BinanceAtomicExecutor(dry_run=True, realistic_friction=True, symbols_config=ALL_SUPPORTED_SYMBOLS),
+    darwin_router=darwin_daemon,
 )
 
-# Global singleton apex scalper engine (Single-slot N=1 sequential scalper)
+# Global singleton apex scalper engine (Single-slot N=1 sequential scalper, Darwin-aligned)
 apex_scalper = ApexScalperEngine(
     symbols_config=ALL_SUPPORTED_SYMBOLS,
     risk_config=DEFAULT_RISK_CONFIG,
-    min_score_threshold=Decimal("0.35")  # Institutional high-conviction threshold (prevents fee-bleed noise churn)
+    min_score_threshold=Decimal("0.35"),  # Institutional high-conviction threshold (prevents fee-bleed noise churn)
+    darwin_router=darwin_daemon,
 )
 
 @app.route('/api/macro/overview', methods=['GET'])
@@ -4756,7 +4768,12 @@ def _get_hvn_engine():
     global _hvn_engine_instance
     if _hvn_engine_instance is None:
         from src.quant.strategies.hvn_absorption import HvnAbsorptionEngine, load_hvn_config
-        _hvn_engine_instance = HvnAbsorptionEngine(config=load_hvn_config())
+        cfg = load_hvn_config()
+        eng = HvnAbsorptionEngine(config=cfg)
+        if darwin_daemon is not None:
+            from src.quant.darwin.live_arena_daemon import DarwinCompositeRegimeFilter
+            eng.regime_filter = DarwinCompositeRegimeFilter(eng.regime_filter, darwin_daemon, cfg.symbol)
+        _hvn_engine_instance = eng
     return _hvn_engine_instance
 
 
