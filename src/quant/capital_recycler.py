@@ -271,7 +271,9 @@ class CapitalRecycler:
         cvd_zscore: Optional[Decimal] = None,
         ofi_imbalance: Optional[Decimal] = None,
         scanner_candidates: Optional[List[Any]] = None,
-        is_tsunami_shock: bool = False
+        is_tsunami_shock: bool = False,
+        darwin_x_t: Optional[Decimal] = None,
+        darwin_prev_x_t: Optional[Decimal] = None,
     ) -> TradeHealthEvaluation:
         """
         Conducts a comprehensive multi-factor audit of an active position.
@@ -368,6 +370,38 @@ class CapitalRecycler:
                 should_exit=False,
                 should_ratchet=False
             )
+
+        # ==============================================================================
+        # TRIGGER 0: Darwin Zero-Flow Inversion Override (x_t crosses 0 against position)
+        # ==============================================================================
+        if darwin_x_t is not None:
+            zero_d = Decimal("0")
+            buy_inv = pos.side == "BUY" and (
+                darwin_x_t < zero_d
+                or (darwin_prev_x_t is not None and darwin_prev_x_t > zero_d and darwin_x_t <= zero_d)
+            )
+            sell_inv = pos.side == "SELL" and (
+                darwin_x_t > zero_d
+                or (darwin_prev_x_t is not None and darwin_prev_x_t < zero_d and darwin_x_t >= zero_d)
+            )
+            if buy_inv or sell_inv:
+                return TradeHealthEvaluation(
+                    symbol=pos.symbol,
+                    position_id=pos.position_id,
+                    decision=RecyclerDecision.MOVE_ON_CVD_INVERSION,
+                    health_score=Decimal("10.00"),
+                    current_pnl_pct=pnl_pct,
+                    mfe_pct=mfe_pct,
+                    mae_pct=mae_pct,
+                    elapsed_minutes=elapsed_minutes,
+                    plateau_minutes=plateau_minutes,
+                    action_reason=(
+                        f"Darwin Zero-Flow Inversion Override: directional pressure x_t={darwin_x_t} "
+                        f"flipped against {pos.side} position."
+                    ),
+                    should_exit=True,
+                    should_ratchet=False
+                )
 
         # ==============================================================================
         # TRIGGER 1: Orderflow & CVD Inversion (Lesson #32)
@@ -499,6 +533,23 @@ class CapitalRecycler:
                     action_reason=f"Temporal edge expired at {elapsed_minutes:.1f}m (Max: {max_stall:.1f}m). Price flat ({pnl_pct*100:.2f}%) with no follow-through (MFE: +{mfe_pct*100:.2f}%). Liberating slot.",
                     should_exit=True,
                     should_ratchet=False
+                )
+            elif pnl_pct >= Decimal("0.0025") and elapsed_minutes < (max_stall + Decimal("60.0")):
+                # Conditional +1h Extension: trade is in positive drift (>= +0.25% net of fees)
+                # and trend follow-through is intact. Grant +60m extension with breakeven ratchet.
+                return TradeHealthEvaluation(
+                    symbol=pos.symbol,
+                    position_id=pos.position_id,
+                    decision=RecyclerDecision.MAINTAIN,
+                    health_score=Decimal("72.00"),
+                    current_pnl_pct=pnl_pct,
+                    mfe_pct=mfe_pct,
+                    mae_pct=mae_pct,
+                    elapsed_minutes=elapsed_minutes,
+                    plateau_minutes=plateau_minutes,
+                    action_reason=f"Conditional +1h extension granted at {elapsed_minutes:.1f}m: positive drift (+{pnl_pct*100:.2f}%) with intact follow-through. Breakeven ratchet enforced.",
+                    should_exit=False,
+                    should_ratchet=True
                 )
 
         # ==============================================================================

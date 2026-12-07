@@ -60,9 +60,15 @@
                 <button type="button" class="nav-tab" id="tab-neon" onclick="switchAppView('neon')">
                     <span class="nav-dot nav-dot-cyan"></span> Neon Strategy
                 </button>
+                <button type="button" class="nav-tab" id="tab-hvn" onclick="switchAppView('hvn')">
+                    <span class="nav-dot nav-dot-green"></span> HVN Absorption
+                </button>
                 <button type="button" class="nav-tab" id="tab-swarm" onclick="switchAppView('swarm')">
                     <span class="nav-dot nav-dot-gold"></span> Swarm Deck
                 </button>
+                <a href="/alpha-brain" class="nav-tab" id="tab-alpha-brain" style="text-decoration: none;" title="Open Dedicated #alpha-brain Dashboard (Policy+Value ELO Arena &amp; Hybrid AI Coach)">
+                    <span class="nav-dot nav-dot-cyan"></span> ALPHA Brain
+                </a>
             </div>
         </div>
 
@@ -85,8 +91,8 @@
     <!-- Secondary Operational Status Strip (Click-Drag Pannable, Preserves All Live Telemetry IDs) -->
     <div class="workspace-status-strip" data-pannable="x" aria-label="Operational Telemetry Bar">
         <div class="status-strip-group">
-            <div class="status-pill status-online" id="topbar-swarm-pill" style="color: #eab308;" onclick="switchAppView('swarm')" title="Click to focus Neural Swarm Deck (6 Bots · 36 Agent Workers)">
-                <span class="pulse-dot" style="background: #eab308;"></span> <span id="topbar-swarm-pill-text">6 BOTS · 36 WORKERS</span>
+            <div class="status-pill status-online" id="topbar-swarm-pill" style="color: #eab308;" onclick="switchAppView('swarm')" title="Click to focus Neural Swarm Deck (7 Bots · 42 Agent Workers)">
+                <span class="pulse-dot" style="background: #eab308;"></span> <span id="topbar-swarm-pill-text">7 BOTS · 42 WORKERS</span>
             </div>
             <span class="status-strip-divider"></span>
             <div class="status-pill status-online" id="topbar-aws-tap-pill" style="color: #38bdf8;" title="Zero-Whitelist AWS Telemetry Relay Active (Static IP: 13.63.158.94)">
@@ -122,14 +128,14 @@
     <div id="view-dashboard" class="app-view">
         <div class="view-stack" data-drag-group="dashboard-panels">
 
-        <!-- TOP FRONT-DASH: MULTI-BOT NEURAL SWARM COMMAND DECK (6 BOTS · 36 WORKERS) -->
+        <!-- TOP FRONT-DASH: MULTI-BOT NEURAL SWARM COMMAND DECK (7 BOTS · 42 WORKERS) -->
         <section id="swarmDeck" data-drag-item="dash-swarm" aria-label="Multi-Bot Swarm Neural Command Deck">
             <!-- Band 1: Single-Line Top Command Bar -->
             <header class="swarm-topbar">
                 <div class="swarm-topbar-left">
                     <span class="swarm-title">Neural Swarm Command Deck</span>
                     <span class="swarm-meta-sep" aria-hidden="true">·</span>
-                    <span class="swarm-summary" id="swarmSummary">6 bots · 36 agent workers</span>
+                    <span class="swarm-summary" id="swarmSummary">7 bots · 42 agent workers</span>
                     <span class="swarm-meta-sep" aria-hidden="true">·</span>
                     <span class="swarm-neon-sync" id="swarmNeonSyncLabel">NEON Sync: Connecting...</span>
                 </div>
@@ -143,7 +149,8 @@
 
                     <div class="swarm-seg-group" role="group" aria-label="Swarm fleet size">
                         <span class="swarm-seg-prefix">Fleet</span>
-                        <button type="button" class="swarm-seg-btn active" id="btnFleet6" data-fleet="6">6</button>
+                        <button type="button" class="swarm-seg-btn active" id="btnFleet7" data-fleet="7">7</button>
+                        <button type="button" class="swarm-seg-btn" id="btnFleet6" data-fleet="6">6</button>
                         <button type="button" class="swarm-seg-btn" id="btnFleet4" data-fleet="4">4</button>
                         <button type="button" class="swarm-seg-btn" id="btnFleet3" data-fleet="3">3</button>
                     </div>
@@ -230,13 +237,13 @@
                     <div class="modal-header">
                         <div class="modal-title" id="modalHeading">
                             <span class="modal-title-dot"></span>
-                            <span>BotSwarmBridge · Live 6-Bot Telemetry Contract</span>
+                            <span>BotSwarmBridge · Live 7-Bot Telemetry Contract</span>
                         </div>
                         <button type="button" class="modal-close" id="btnCloseModal">ESC / Close</button>
                     </div>
                     <div class="modal-body">
                         <p class="modal-desc">
-                            Connect your backend orchestrator via WebSocket (<code>/swarm</code>) or invoke <code>window.BotSwarmBridge</code> methods directly. <strong>BOT-05 (NEON-5)</strong> and <strong>BOT-06 (NEON-6)</strong> also auto-sync live 6-gate telemetry from <code>/api/neon/overview</code>.
+                            Connect your backend orchestrator via WebSocket (<code>/swarm</code>) or invoke <code>window.BotSwarmBridge</code> methods directly. <strong>BOT-05 (NEON-5)</strong> &amp; <strong>BOT-06 (NEON-6)</strong> auto-sync from <code>/api/neon/overview</code>, and <strong>BOT-07 (HVN-ABS)</strong> syncs 3-gate orderflow telemetry from <code>/api/hvn-absorption/status</code>.
                         </p>
                         <div class="ws-connect-row">
                             <input type="text" class="ws-url-input" id="wsUrlInput" value="" placeholder="wss://.../swarm" aria-label="WebSocket Telemetry Endpoint">
@@ -769,15 +776,18 @@
                     
                     <!-- Top-Left HUD Overlay -->
                     <div class="ws-hud-topleft">
-                        <div class="ws-hud-asset-sub" id="ws-hud-symbol-window">BTC 1H · 12:00-13:00</div>
+                        <div class="ws-hud-asset-sub" id="ws-hud-symbol-window">BTC 1H · LIVE UTC</div>
                         <div class="ws-hud-timer" id="ws-overlay-timer">T-50:04</div>
                         <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 2px;">
                             <span class="ws-hud-walkforward" style="margin-top: 0;">WALK-FORWARD 2/5</span>
-                            <div style="display: flex; gap: 4px; pointer-events: auto;">
+                            <div style="display: flex; gap: 4px; pointer-events: auto; flex-wrap: wrap;">
                                 <span class="ws-chip" style="color: #22d3ee; border-color: rgba(34,211,238,0.6); font-weight: 700; cursor: pointer;" onclick="toggleIndicator('ema7')" id="chip-ema7" title="Click to toggle EMA 7">EMA 7</span>
                                 <span class="ws-chip" style="color: #f59e0b; border-color: rgba(245,158,11,0.6); font-weight: 700; cursor: pointer;" onclick="toggleIndicator('ema21')" id="chip-ema21" title="Click to toggle EMA 21">EMA 21</span>
                                 <span class="ws-chip" style="color: #eab308; border-color: rgba(234,179,8,0.6); font-weight: 700; cursor: pointer;" onclick="toggleIndicator('vwap')" id="chip-vwap" title="Click to toggle VWAP">VWAP</span>
                                 <span class="ws-chip" style="color: #facc15; border-color: rgba(250,204,21,0.6); font-weight: 700; cursor: pointer;" onclick="toggleIndicator('monteCarlo')" id="chip-mc" title="Click to toggle Monte Carlo Fan">MONTE CARLO</span>
+                                <span class="ws-chip" style="color: #e879f9; border-color: rgba(232,121,249,0.7); font-weight: 700; cursor: pointer;" onclick="toggleIndicator('hvnPoc')" id="chip-hvnpoc" title="Toggle Volume Profile, HVN Shelves, VAH/VAL &amp; Neon Magenta POC Line">HVN + POC</span>
+                                <span class="ws-chip" style="color: #34d399; border-color: rgba(52,211,153,0.7); font-weight: 700; cursor: pointer;" onclick="toggleIndicator('domWalls')" id="chip-domwalls" title="Toggle Passive DOM Walls, Spoof Flags &amp; BOT-07 Brackets">DOM WALLS</span>
+                                <button type="button" class="ws-chip" id="ws-hvn-stream-btn" onclick="toggleWorkstationHvnStream()" style="color: #10b981; border-color: rgba(16,185,129,0.7); background: rgba(16,185,129,0.12); font-weight: 800; cursor: pointer;" title="Start/Stop PC Read-Only Binance WS (@aggTrade + @depth20@100ms) for Live BTC HVN/POC Overlay">● LIVE HVN FEED</button>
                             </div>
                         </div>
                     </div>
@@ -790,8 +800,8 @@
                             <span style="color: #facc15;">replay 60.0</span>
                         </div>
                         <div class="ws-hud-edge-badge">
-                            <span>EDGE +12.5</span>
-                            <span class="ws-hud-kronos-score">kronos 72.5</span>
+                            <span id="ws-confluence-badge">CONFLUENCE: SCANNING</span>
+                            <span class="ws-hud-kronos-score" id="ws-kronos-score-lbl">kronos 50.0</span>
                         </div>
                         <div class="ws-hud-model-details">
                             <div style="color: #facc15; font-weight: 700;">WALK-FORWARD 2/5</div>
@@ -802,9 +812,11 @@
 
                     <!-- Floating Navigation Controls HUD -->
                     <div class="ws-chart-nav-hud">
-                        <button class="ws-nav-btn" onclick="resetChartNav()" title="Fit content / Reset pan & zoom">⟲ Reset</button>
-                        <button class="ws-nav-btn" onclick="zoomChart(1.2)" title="Zoom in">+</button>
-                        <button class="ws-nav-btn" onclick="zoomChart(0.83)" title="Zoom out">−</button>
+                        <button class="ws-nav-btn" onclick="resetChartNav()" title="Fit content / Reset pan &amp; zoom">⟲ Reset</button>
+                        <button class="ws-nav-btn" onclick="zoomChart(1.2)" title="Zoom in horizontally (time)">+</button>
+                        <button class="ws-nav-btn" onclick="zoomChart(0.83)" title="Zoom out horizontally (time)">−</button>
+                        <button class="ws-nav-btn" onclick="zoomChartVertical(1.25)" title="Stretch price axis vertically (or drag UP on right price scale)">↕ +</button>
+                        <button class="ws-nav-btn" onclick="zoomChartVertical(0.80)" title="Compress price axis vertically (or drag DOWN on right price scale)">↕ −</button>
                         <button class="ws-nav-btn" onclick="panChart(-80)" title="Pan left">◄ Pan</button>
                         <button class="ws-nav-btn" onclick="panChart(80)" title="Pan right">Pan ►</button>
                     </div>
@@ -818,7 +830,7 @@
                 <!-- 2. MID-DIVIDER SIGNAL TAPE -->
                 <div class="ws-signal-ribbon">
                     <div class="ws-signal-text">
-                        <span>&gt; SIGNAL DOWN 0.725 vs replay 0.600 · edge +12.5 pts · paper · next candle <span id="ws-signal-timer-text">50:04</span></span>
+                        <span id="ws-signal-ribbon-text">&gt; KRONOS + BOT-07 STREAMING · awaiting live confluence · next candle <span id="ws-signal-timer-text">50:04</span></span>
                     </div>
                     <button class="ws-signal-badge-btn" onclick="placeWorkstationPaperOrder()">SIGNAL</button>
                 </div>
@@ -832,12 +844,12 @@
                     <!-- PANE 1: 01 HEAT MAP -->
                     <div class="ws-subpane" id="pane-heatmap">
                         <div class="ws-subpane-header">
-                            <span style="color: #f8fafc; font-weight: 800;">01 HEAT MAP</span>
-                            <span style="color: #64748b; font-size: 10px;">21,177 real trades · Binance Futures</span>
+                            <span style="color: #f8fafc; font-weight: 800;">01 L2 DOM HEATMAP + POC</span>
+                            <span id="hm-live-subtitle" style="color: #64748b; font-size: 10px;">@depth20@100ms · Standby</span>
                         </div>
                         <div style="padding: 2px 8px; font-size: 9.5px; color: #94a3b8; font-family: var(--font-mono); background: #080c14; border-bottom: 1px solid #151d2c; display: flex; justify-content: space-between;">
-                            <span id="hm-asset-tag">XBT/USD</span>
-                            <span>Market Date: 10/30/2026</span>
+                            <span id="hm-asset-tag">BTC/USDT</span>
+                            <span id="hm-poc-tag" style="color: #e879f9;">POC: --</span>
                         </div>
                         <div class="ws-subpane-body" id="hm-canvas-wrapper" style="cursor: grab;">
                             <canvas id="canvas-heatmap"></canvas>
@@ -850,8 +862,8 @@
                     <!-- PANE 2: 02 FLOW -->
                     <div class="ws-subpane" id="pane-flow">
                         <div class="ws-subpane-header">
-                            <span style="color: #38bdf8; font-weight: 800;">02 FLOW, +buy/-sell 3d</span>
-                            <span style="color: #64748b; font-size: 10px;">every trade</span>
+                            <span style="color: #38bdf8; font-weight: 800;">02 FOOTPRINT CVD (+buy/-sell)</span>
+                            <span id="flow-live-subtitle" style="color: #64748b; font-size: 10px;">@aggTrade · Standby</span>
                         </div>
                         <div class="ws-subpane-body" id="flow-canvas-wrapper" style="flex: 1; cursor: grab;">
                             <canvas id="canvas-flow"></canvas>
@@ -860,40 +872,40 @@
                         <table class="ws-flow-table">
                             <thead>
                                 <tr>
-                                    <th>areas 11h avg</th>
-                                    <th>buy</th>
-                                    <th>sell</th>
+                                    <th>trade size</th>
+                                    <th>buy %</th>
+                                    <th>sell %</th>
                                 </tr>
                             </thead>
-                            <tbody>
+                            <tbody id="ws-flow-tbody">
                                 <tr>
-                                    <td>5+ BTC</td>
-                                    <td style="color: #38bdf8;">■ 8.1 %</td>
-                                    <td style="color: #f97316;">■ 6.2 %</td>
+                                    <td>5+</td>
+                                    <td style="color: #38bdf8;">■ 0.0 %</td>
+                                    <td style="color: #f97316;">■ 0.0 %</td>
                                 </tr>
                                 <tr>
                                     <td>1-5</td>
-                                    <td style="color: #38bdf8;">■ 19.0 %</td>
-                                    <td style="color: #f97316;">■ 22.3 %</td>
+                                    <td style="color: #38bdf8;">■ 0.0 %</td>
+                                    <td style="color: #f97316;">■ 0.0 %</td>
                                 </tr>
                                 <tr>
                                     <td>0.25-1</td>
-                                    <td style="color: #38bdf8;">■ 31.0 %</td>
-                                    <td style="color: #f97316;">■ 34.2 %</td>
+                                    <td style="color: #38bdf8;">■ 0.0 %</td>
+                                    <td style="color: #f97316;">■ 0.0 %</td>
                                 </tr>
                                 <tr>
                                     <td>0.05-0.25</td>
-                                    <td style="color: #38bdf8;">■ 26.2 %</td>
-                                    <td style="color: #f97316;">■ 26.7 %</td>
+                                    <td style="color: #38bdf8;">■ 0.0 %</td>
+                                    <td style="color: #f97316;">■ 0.0 %</td>
                                 </tr>
                                 <tr>
-                                    <td>&lt; 0.05 BTC</td>
-                                    <td style="color: #38bdf8;">■ 15.7 %</td>
-                                    <td style="color: #f97316;">■ 10.6 %</td>
+                                    <td>&lt; 0.05</td>
+                                    <td style="color: #38bdf8;">■ 0.0 %</td>
+                                    <td style="color: #f97316;">■ 0.0 %</td>
                                 </tr>
                                 <tr>
                                     <td colspan="3" style="text-align: left; color: #64748b; border-top: 1px solid #1a2333; padding: 3px 6px;">
-                                        — raw hourly · 7,978 BTC &nbsp; <span style="color: #38bdf8;">+126</span> <span style="color: #f97316;">-138</span>
+                                        — live stream standby · awaiting ticks
                                     </td>
                                 </tr>
                             </tbody>
@@ -3708,6 +3720,349 @@
         </div>
     </div>
 
+    <!-- ======================================================================= -->
+    <!-- VIEW 8: HVN-DOM-ABSORPTION ENGINE (ORDER FLOW MEAN-REVERSION)          -->
+    <!-- ======================================================================= -->
+    <div id="view-hvn" class="app-view" style="display: none;" data-drag-group="hvn-main-stack">
+        <!-- Strategy Status & Health Card -->
+        <div class="control-bar" data-drag-item="hvn-controls">
+            <div class="control-bar-metrics">
+                <div class="control-metric-group">
+                    <span class="control-metric-label">HVN-DOM-ABSORPTION ENGINE</span>
+                    <span class="badge-regime regime-chop" id="hvn-state-badge">SCANNING</span>
+                </div>
+                <div class="control-metric-group">
+                    <span class="control-metric-label">SYMBOL</span>
+                    <select id="hvn-cfg-symbol" class="neon-eq-select" onchange="saveHvnParameters()">
+                        <option value="ETHUSDT">ETHUSDT (Proven #1)</option>
+                        <option value="XAGUSDT">XAGUSDT (Silver Commodity)</option>
+                        <option value="SOLUSDT">SOLUSDT</option>
+                        <option value="BNBUSDT">BNBUSDT</option>
+                        <option value="BTCUSDT">BTCUSDT</option>
+                    </select>
+                </div>
+                <div class="control-metric-group">
+                    <span class="control-metric-label">SCALING MODE</span>
+                    <select id="hvn-cfg-mode" class="neon-eq-select" onchange="saveHvnParameters()">
+                        <option value="AUTO_ADAPTIVE">Auto-Adaptive (ATR / Z-Score)</option>
+                        <option value="MANUAL">Manual Tuning</option>
+                    </select>
+                </div>
+                <div class="control-metric-group">
+                    <span class="control-metric-label">PRESET</span>
+                    <select id="hvn-cfg-preset" class="neon-eq-select" onchange="applyHvnPreset(this.value)">
+                        <option value="SMC_ASYMMETRIC_REBEL">SMC Asymmetric Rebel (33d Macro + HVN)</option>
+                        <option value="SWING_MAKER">Swing Maker (Trend + 4/7bps)</option>
+                        <option value="HIGH_WINRATE">High Win-Rate (60%+ Target)</option>
+                        <option value="CONSERVATIVE">Conservative (High Confluence)</option>
+                        <option value="BALANCED">Balanced (Reference Default)</option>
+                        <option value="AGGRESSIVE">Aggressive (Scalp)</option>
+                    </select>
+                </div>
+            </div>
+            <div class="control-bar-actions">
+                <button type="button" class="btn-contra-round" id="hvn-contra-btn" onclick="toggleHvnContraMode()" title="HVN CONTRA MODE (Engine Only): Same 3-gate guardrails, stop distance &amp; R:R — flips trade bet SHORT &lt;-&gt; LONG">
+                    <span class="contra-round-dot"></span>
+                    <span id="hvn-contra-btn-text">CONTRA: OFF</span>
+                </button>
+                <button type="button" class="btn-secondary btn-sm" onclick="runHvnValidation()">Run 70/15/15 Validation</button>
+                <button type="button" class="btn-secondary btn-sm" id="hvn-toggle-btn" onclick="toggleHvnAbsorption()">Disable Engine</button>
+                <button type="button" class="btn-danger btn-sm" onclick="flattenHvnAbsorption()">Emergency Flatten</button>
+            </div>
+        </div>
+
+        <!-- PC-First Live WS Paper Trading & Near-Reality Telemetry Panel -->
+        <div class="panel panel-accent-cyan" data-drag-item="hvn-paper-panel" data-collapsible="true">
+            <div class="panel-header">
+                <div class="panel-header-left">
+                    <div class="panel-title-group">
+                        <span class="panel-title">PC Live-Stream Paper Trading (Zero Real Capital)</span>
+                        <span class="panel-subtitle" id="hvn-paper-stream-meta">Binance Public WS (@aggTrade + @depth20@100ms) · Latency &amp; L2 Book-Walk Friction Active</span>
+                    </div>
+                </div>
+                <div class="panel-header-actions" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <select id="hvn-paper-latency" class="neon-eq-select" title="Simulated network + order routing delay before fill">
+                        <option value="5">5ms Latency</option>
+                        <option value="25" selected>25ms Latency (Default)</option>
+                        <option value="50">50ms Latency</option>
+                        <option value="100">100ms Stress</option>
+                    </select>
+                    <select id="hvn-paper-feemode" class="neon-eq-select" title="Fee assumption for entry fills">
+                        <option value="MAKER_EDGE" selected>Maker Edge BBO (4/7bps RT)</option>
+                        <option value="TAKER">VIP0 Taker (10bps RT)</option>
+                        <option value="MAKER_ENTRY">Maker Entry (7bps RT)</option>
+                    </select>
+                    <label style="font-size:11px; color:var(--text-secondary); display:inline-flex; align-items:center; gap:4px;" title="Save real @aggTrade + @depth20 stream to data/hvn_capture_<SYMBOL>.jsonl for offline near-reality replay">
+                        <input type="checkbox" id="hvn-paper-record" checked> Record Capture
+                    </label>
+                    <button type="button" class="btn-primary btn-sm" id="hvn-paper-start-btn" onclick="startHvnPaperStream()">Start Live WS Paper</button>
+                    <button type="button" class="btn-secondary btn-sm" id="hvn-paper-stop-btn" onclick="stopHvnPaperStream()">Stop Stream</button>
+                </div>
+            </div>
+            <div class="panel-body-collapsible">
+                <div class="hvn-param-grid">
+                    <div class="sub-metric-box">
+                        <span class="sub-metric-label">WS Stream Status</span>
+                        <span class="sub-metric-val" id="hvn-paper-ws-status">OFFLINE (PC STANDBY)</span>
+                    </div>
+                    <div class="sub-metric-box">
+                        <span class="sub-metric-label">Paper Equity / Net PnL</span>
+                        <span class="sub-metric-val text-pos" id="hvn-paper-equity">$1000.00 ($0.00)</span>
+                    </div>
+                    <div class="sub-metric-box">
+                        <span class="sub-metric-label">Fees + Slippage Paid</span>
+                        <span class="sub-metric-val text-amber" id="hvn-paper-friction">$0.0000 / $0.0000</span>
+                    </div>
+                    <div class="sub-metric-box">
+                        <span class="sub-metric-label">Win Rate / Profit Factor</span>
+                        <span class="sub-metric-val text-cyan" id="hvn-paper-perf">0.0% · 0.00x (0 trades)</span>
+                    </div>
+                    <div class="sub-metric-box">
+                        <span class="sub-metric-label">Active Paper Position</span>
+                        <span class="sub-metric-val" id="hvn-paper-pos">FLAT</span>
+                    </div>
+                </div>
+
+                <!-- SMC Asymmetric Rebel 33d Macro Regime & 72h Value Area Strip -->
+                <div id="hvn-smc-strip" style="margin-top:10px; padding:10px 12px; border:1px solid rgba(56,189,248,0.22); border-radius:8px; background:rgba(15,23,42,0.45);">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                            <span style="font-size:11px; font-weight:700; letter-spacing:0.06em; color:var(--text-secondary);">SMC ASYMMETRIC REBEL · 33D MACRO &amp; 72H HVN VALUE AREA</span>
+                            <span class="badge-regime regime-chop" id="hvn-smc-regime-badge">WARMING_UP</span>
+                        </div>
+                        <span style="font-size:11.5px; color:var(--text-secondary);" id="hvn-smc-cb-status">Circuit Breakers: ARMED (-2.5% Daily / -6.0% Max DD)</span>
+                    </div>
+                    <div class="hvn-param-grid">
+                        <div class="sub-metric-box">
+                            <span class="sub-metric-label">33d Macro EMA(800)</span>
+                            <span class="sub-metric-val text-cyan" id="hvn-smc-ema800">--</span>
+                        </div>
+                        <div class="sub-metric-box">
+                            <span class="sub-metric-label">72h POC / VAH / VAL</span>
+                            <span class="sub-metric-val" id="hvn-smc-va">--</span>
+                        </div>
+                        <div class="sub-metric-box">
+                            <span class="sub-metric-label">1h ADX(14) / RSI(14)</span>
+                            <span class="sub-metric-val" id="hvn-smc-ind">--</span>
+                        </div>
+                        <div class="sub-metric-box">
+                            <span class="sub-metric-label">1h ATR(14) / Bars</span>
+                            <span class="sub-metric-val" id="hvn-smc-atr">--</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Zero-False-Hope Live Paper Reality Assessment -->
+                <div id="hvn-reality-card" style="margin-top:12px; padding:12px 14px; border:1px solid rgba(148,163,184,0.22); border-radius:8px; background:rgba(15,23,42,0.55);">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                            <span style="font-size:11px; font-weight:700; letter-spacing:0.06em; color:var(--text-secondary);">LIVE PAPER REALITY ASSESSMENT (ZERO FALSE HOPE)</span>
+                            <span class="badge-regime regime-bear" id="hvn-reality-verdict">AWAITING_TRADES</span>
+                            <select id="hvn-reality-scope" class="neon-eq-select" onchange="setHvnRealityScope(this.value)" title="Strict cohort isolation: CONTRA: ON and CONTRA: OFF assessments are never merged">
+                                <option value="CONTRA_OFF" selected>Scope: CONTRA OFF Only</option>
+                                <option value="CONTRA_ON">Scope: CONTRA ON Only</option>
+                            </select>
+                        </div>
+                        <span style="font-size:12px; font-weight:600; color:var(--text-primary);" id="hvn-reality-headline">NO CLOSED PAPER TRADES YET — Edge completely unproven</span>
+                    </div>
+                    <div class="hvn-param-grid">
+                        <div class="sub-metric-box">
+                            <span class="sub-metric-label">95% Lower-Bound WR (Wilson)</span>
+                            <span class="sub-metric-val text-amber" id="hvn-reality-wilson">0.0% LCB (0/20 trades)</span>
+                        </div>
+                        <div class="sub-metric-box">
+                            <span class="sub-metric-label">Gross → Net (Friction Tax)</span>
+                            <span class="sub-metric-val" id="hvn-reality-friction-tax">$0.00 → $0.00 (0% taxed)</span>
+                        </div>
+                        <div class="sub-metric-box">
+                            <span class="sub-metric-label">Live-Stress Net (+Slip/Queue)</span>
+                            <span class="sub-metric-val" id="hvn-reality-stressed">$0.00 (PF 0.00x)</span>
+                        </div>
+                        <div class="sub-metric-box">
+                            <span class="sub-metric-label">Net Breakeven WR / Edge</span>
+                            <span class="sub-metric-val" id="hvn-reality-breakeven">Untested (0 losses)</span>
+                        </div>
+                        <div class="sub-metric-box">
+                            <span class="sub-metric-label">Max Streak / Drawdown</span>
+                            <span class="sub-metric-val" id="hvn-reality-dd">0L · 0.00% ($0.00)</span>
+                        </div>
+                    </div>
+                    <div id="hvn-reality-warnings" style="margin-top:8px; font-size:11.5px; color:#fca5a5; display:flex; flex-direction:column; gap:3px;"></div>
+                    <div class="table-scroll-wrap table-max-h-240" data-pannable="x" style="margin-top:10px;">
+                        <table class="quant-table">
+                            <thead>
+                                <tr>
+                                    <th>Closed UTC</th>
+                                    <th>Side</th>
+                                    <th>Entry → Exit</th>
+                                    <th>Qty</th>
+                                    <th>Gross</th>
+                                    <th>Fees + Slip</th>
+                                    <th>Net PnL</th>
+                                    <th>Exit Reason</th>
+                                </tr>
+                            </thead>
+                            <tbody id="hvn-paper-trades-tbody">
+                                <tr><td colspan="8" style="text-align:center; color:var(--text-secondary);">No closed paper trades in session yet.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Live Microstructure Visualizer -->
+        <div class="split-grid-2" data-drag-group="hvn-vis-grid" data-drag-item="hvn-vis">
+            <div class="panel panel-accent-cyan" data-drag-item="hvn-gates-panel" data-collapsible="true">
+                <div class="panel-header">
+                    <div class="panel-header-left">
+                        <div class="panel-title-group">
+                            <span class="panel-title">3-Gate Readiness Meter</span>
+                            <span class="panel-subtitle">Strict HVN Location + Passive DOM Wall + Executed Absorption</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="panel-body-collapsible">
+                    <div class="hvn-meter-stack">
+                        <div class="hvn-meter-item">
+                            <div class="hvn-meter-head">
+                                <span>Gate 1 · Distance to Nearest HVN Shelf</span>
+                                <span id="hvn-pct-gate1">0%</span>
+                            </div>
+                            <div class="hvn-meter-track"><div class="hvn-meter-fill" id="hvn-bar-gate1" style="width: 0%;"></div></div>
+                        </div>
+                        <div class="hvn-meter-item">
+                            <div class="hvn-meter-head">
+                                <span>Gate 2 · Passive DOM Wall &amp; Anti-Spoof Score</span>
+                                <span id="hvn-pct-gate2">0%</span>
+                            </div>
+                            <div class="hvn-meter-track"><div class="hvn-meter-fill" id="hvn-bar-gate2" style="width: 0%;"></div></div>
+                        </div>
+                        <div class="hvn-meter-item">
+                            <div class="hvn-meter-head">
+                                <span>Gate 3 · Real-Time Footprint Absorption Delta</span>
+                                <span id="hvn-pct-gate3">0%</span>
+                            </div>
+                            <div class="hvn-meter-track"><div class="hvn-meter-fill" id="hvn-bar-gate3" style="width: 0%;"></div></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="panel panel-accent-green" data-drag-item="hvn-ladder-panel" data-collapsible="true">
+                <div class="panel-header">
+                    <div class="panel-header-left">
+                        <div class="panel-title-group">
+                            <span class="panel-title">Compact Price Ladder &amp; Liquidity Shelves</span>
+                            <span class="panel-subtitle">Active Resistance/Support HVNs, Resting Walls &amp; Bracket Levels</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="panel-body-collapsible">
+                    <div class="hvn-ladder-strip" id="hvn-ladder-strip"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Interactive Dynamic Parameter Controls -->
+        <div class="panel" data-drag-item="hvn-params-panel" data-collapsible="true">
+            <div class="panel-header">
+                <div class="panel-header-left">
+                    <div class="panel-title-group">
+                        <span class="panel-title">Interactive Dynamic Parameter Controls</span>
+                        <span class="panel-subtitle">Asset-normalized thresholds with plain-English tooltips</span>
+                    </div>
+                </div>
+                <div class="panel-header-actions">
+                    <button type="button" class="btn-primary btn-sm" onclick="saveHvnParameters()">Apply Parameters</button>
+                </div>
+            </div>
+            <div class="panel-body-collapsible">
+                <div class="hvn-param-grid">
+                    <div class="hvn-param-card" title="Standard deviations above rolling mean volume required to classify a High Volume Node.">
+                        <label><span>HVN Z-Score Threshold</span><span id="hvn-lbl-zscore">1.5</span></label>
+                        <input type="range" id="hvn-cfg-zscore" min="0.8" max="3.0" step="0.05" value="1.5" oninput="document.getElementById('hvn-lbl-zscore').textContent=this.value">
+                    </div>
+                    <div class="hvn-param-card" title="Minimum resting limit wall size relative to rolling median top-N book depth.">
+                        <label><span>DOM Wall Multiplier</span><span id="hvn-lbl-dom-mult">3.0x</span></label>
+                        <input type="range" id="hvn-cfg-dom-mult" min="1.5" max="6.0" step="0.1" value="3.0" oninput="document.getElementById('hvn-lbl-dom-mult').textContent=this.value+'x'">
+                    </div>
+                    <div class="hvn-param-card" title="Minimum executed delta-to-displacement efficiency normalized by tick size and 1m ATR.">
+                        <label><span>Absorption Sensitivity</span><span id="hvn-lbl-absorp">1.2</span></label>
+                        <input type="range" id="hvn-cfg-absorp" min="0.5" max="4.0" step="0.1" value="1.2" oninput="document.getElementById('hvn-lbl-absorp').textContent=this.value">
+                    </div>
+                    <div class="hvn-param-card" title="Minimum asymmetric Reward-to-Risk floor enforced before emitting a TradeTicket.">
+                        <label><span>Min R:R Ratio</span><span id="hvn-lbl-rr">1.2R</span></label>
+                        <input type="range" id="hvn-cfg-rr" min="1.0" max="3.0" step="0.05" value="1.2" oninput="document.getElementById('hvn-lbl-rr').textContent=this.value+'R'">
+                    </div>
+                    <div class="hvn-param-card" title="Default Take-Profit R multiple. Lowering toward 1.25R harvests mean-reversion bounces earlier for higher win rate.">
+                        <label><span>Target R:R (TP)</span><span id="hvn-lbl-target-rr">1.4R</span></label>
+                        <input type="range" id="hvn-cfg-target-rr" min="1.1" max="3.0" step="0.05" value="1.4" oninput="document.getElementById('hvn-lbl-target-rr').textContent=this.value+'R'">
+                    </div>
+                    <div class="hvn-param-card" title="Structural Stop-Loss buffer beyond HVN/DOM wall as multiple of 1m ATR. Wider stops avoid wick stop-outs and lower fee-to-target drag.">
+                        <label><span>Stop Buffer (ATRx)</span><span id="hvn-lbl-atr-buf">0.75x</span></label>
+                        <input type="range" id="hvn-cfg-atr-buf" min="0.25" max="1.5" step="0.05" value="0.75" oninput="document.getElementById('hvn-lbl-atr-buf').textContent=this.value+'x'">
+                    </div>
+                    <div class="hvn-param-card" title="Maximum equity risk allocated per HVN Absorption bracket trade.">
+                        <label><span>Max Risk / Trade (%)</span><span id="hvn-lbl-risk">1.00%</span></label>
+                        <input type="range" id="hvn-cfg-risk" min="0.25" max="2.5" step="0.25" value="1.0" oninput="document.getElementById('hvn-lbl-risk').textContent=Number(this.value).toFixed(2)+'%'">
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Trade & Signal Audit Log + Scientific Validation Table -->
+        <div class="split-grid-2" data-drag-group="hvn-audit-grid" data-drag-item="hvn-audit">
+            <div class="panel" data-drag-item="hvn-audit-panel" data-collapsible="true">
+                <div class="panel-header">
+                    <div class="panel-header-left">
+                        <div class="panel-title-group">
+                            <span class="panel-title">Trade &amp; Signal Audit Log</span>
+                            <span class="panel-subtitle">Explains exact microstructure triggers, spoof skips &amp; regime pauses</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="panel-body-collapsible">
+                    <div class="hvn-audit-feed" id="hvn-audit-feed"></div>
+                </div>
+            </div>
+
+            <div class="panel" data-drag-item="hvn-validation-panel" data-collapsible="true">
+                <div class="panel-header">
+                    <div class="panel-header-left">
+                        <div class="panel-title-group">
+                            <span class="panel-title">Near-Reality Ablation &amp; Stress Matrix (70 / 15 / 15)</span>
+                            <span class="panel-subtitle" id="hvn-validation-source">Acceptance Gate: OOS Trades &ge; 5, Sharpe &ge; 1.2, PF &ge; 1.3, DD &le; 10%</span>
+                        </div>
+                    </div>
+                    <div class="panel-header-actions">
+                        <span class="badge-regime regime-chop" id="hvn-validation-badge">NOT RUN</span>
+                    </div>
+                </div>
+                <div class="panel-body-collapsible">
+                    <div class="table-scroll-wrap table-max-h-240" data-pannable="x">
+                        <table class="quant-table">
+                            <thead>
+                                <tr>
+                                    <th>Ablation</th>
+                                    <th>Split</th>
+                                    <th>Fee Tier</th>
+                                    <th>Latency</th>
+                                    <th>Trades</th>
+                                    <th>WR</th>
+                                    <th>PF</th>
+                                    <th>Sharpe</th>
+                                    <th>Gate</th>
+                                </tr>
+                            </thead>
+                            <tbody id="hvn-ablation-tbody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <div id="status-container"></div>
 
     <script src="/static/js/terminal.js"></script>
@@ -3719,6 +4074,7 @@
     <script src="/static/js/neon_win_sim.js"></script>
     <script src="/static/js/neon_candlesticks.js"></script>
     <script src="/static/js/neon_strategy.js"></script>
+    <script src="/static/js/hvn_absorption.js"></script>
     <script src="/static/js/workspace_interactions.js"></script>
 </body>
 </html>

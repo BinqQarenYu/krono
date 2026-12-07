@@ -116,11 +116,13 @@ class TigerUniverseScanner:
     def __init__(
         self,
         master_config: Optional[TigerMasterConfig] = None,
-        fetcher_func: Optional[Callable[[], Tuple[List[Dict[str, Any]], Dict[str, str]]]] = None
+        fetcher_func: Optional[Callable[[], Tuple[List[Dict[str, Any]], Dict[str, str]]]] = None,
+        darwin_router: Optional[Any] = None
     ):
         self.cfg = master_config or DEFAULT_TIGER_CONFIG
         self.watchdog = BinanceRateLimitWatchdog(self.cfg.rate_limit)
         self._fetcher = fetcher_func
+        self.darwin_router = darwin_router
         self.last_scan_ts: float = 0.0
         self.cached_universe: List[PreyCandidate] = []
         self.cached_top_prey: List[PreyCandidate] = []
@@ -310,6 +312,15 @@ class TigerUniverseScanner:
 
         # Exclude evicted incumbents from pool
         full_excluded |= evicted_incumbents
+
+        # Darwin Habitat Filter: exclude symbols locked in WARMING_UP, Cooldown Bench, or Cell C/B
+        if self.darwin_router is not None:
+            from src.quant.darwin.models import BotSpecies
+            for cand in universe_150:
+                if cand.symbol not in full_excluded:
+                    dw_dec = self.darwin_router.evaluate_habitat(cand.symbol, BotSpecies.STALKING_TIGER)
+                    if not dw_dec.approved:
+                        full_excluded.add(cand.symbol)
 
         # 4. Filter and select Top 5 by Dynamic Strength
         eligible_universe = [c for c in universe_150 if c.symbol not in full_excluded]

@@ -96,13 +96,15 @@ class ApexScalperEngine:
         risk_config: Optional[GlobalRiskConfig] = None,
         min_score_threshold: Decimal = Decimal("0.35"),
         max_duration_seconds: int = 900,
-        cooldown_seconds: int = 900
+        cooldown_seconds: int = 900,
+        darwin_router: Optional[Any] = None
     ):
         self.symbols_config = symbols_config or ALL_SUPPORTED_SYMBOLS
         self.risk_config = risk_config or DEFAULT_RISK_CONFIG
         self.min_score_threshold = min_score_threshold
         self.max_duration_seconds = max_duration_seconds
         self.cooldown_seconds = cooldown_seconds
+        self.darwin_router = darwin_router
         
         # State: Strictly one active scalp position (N=1)
         self.active_scalp: Optional[ActiveScalpState] = None
@@ -240,6 +242,13 @@ class ApexScalperEngine:
         eval_time = current_time_utc or datetime.datetime.now(datetime.timezone.utc)
         if self.is_symbol_in_cooldown(symbol, eval_time):
             return None
+
+        # Darwin Habitat Gate (Apex Scalper -> Cell A / Cell D on Micro Plane, Top-12 Ring)
+        if self.darwin_router is not None:
+            from src.quant.darwin.models import BotSpecies
+            dw_dec = self.darwin_router.evaluate_habitat(symbol, BotSpecies.APEX_SCALPER)
+            if not dw_dec.approved:
+                return None
 
         cfg = self.symbols_config.get(symbol)
         if not cfg or len(recent_klines) < 12:

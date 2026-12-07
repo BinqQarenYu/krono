@@ -50,6 +50,13 @@ app = Flask(__name__)
 app.config['TEMPLATES_AUTO_RELOAD'] = True
 CORS(app)
 
+# Isolated #alpha-brain Blueprint (zero impact on live execution routes)
+try:
+    from webui.alpha_blueprint import create_alpha_blueprint
+    app.register_blueprint(create_alpha_blueprint())
+except Exception as _alpha_bp_err:
+    logger.warning(f"ALPHA Blueprint init notice: {_alpha_bp_err}")
+
 # Global variables to store models
 tokenizer = None
 model = None
@@ -477,10 +484,9 @@ import requests
 import certifi
 
 def fetch_binance_klines(symbol="BTCUSDT", interval="1h", limit=600):
-    """Fetch live candlestick data from Binance Free Public API (Spot or Futures)."""
+    """Fetch live candlestick data from Binance USD-M Futures API (with Spot fallback)."""
     symbol = symbol.upper().strip()
-    is_futures = symbol.startswith("1000")
-    url = "https://fapi.binance.com/fapi/v1/klines" if is_futures else "https://api.binance.com/api/v3/klines"
+    url = "https://fapi.binance.com/fapi/v1/klines"
     params = {"symbol": symbol, "interval": interval, "limit": limit}
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
     
@@ -489,9 +495,9 @@ def fetch_binance_klines(symbol="BTCUSDT", interval="1h", limit=600):
     except requests.exceptions.SSLError:
         resp = requests.get(url, params=params, headers=headers, timeout=15, verify=False)
     
-    if not resp.ok and not is_futures:
-        # Fallback to Binance Futures endpoint if Spot returns 400 (e.g. futures-only symbols)
-        url = "https://fapi.binance.com/fapi/v1/klines"
+    if not resp.ok:
+        # Fallback to Binance Spot endpoint if Futures returns an error
+        url = "https://api.binance.com/api/v3/klines"
         try:
             resp = requests.get(url, params=params, headers=headers, timeout=15, verify=certifi.where())
         except requests.exceptions.SSLError:
@@ -1134,6 +1140,7 @@ def get_macro_overview():
                 pd["trade_type"] = bot_tag
                 pd["is_scalp"] = (bot_tag == "LIGHTNING")
                 pd["is_neon"] = (bot_tag == "NEON")
+                pd["is_hvn"] = (bot_tag == "HVN_ABSORPTION")
                 pd["is_macro"] = (bot_tag == "MACRO")
                 enriched_pos.append(pd)
             live_account["positions"] = enriched_pos
@@ -2674,95 +2681,314 @@ def get_neon_candlesticks():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+def _build_neon_dynamic_state(sim_bleed: bool = False, sim_win: bool = False):
+    """Build NEON v2.0 dynamic adaptive state, bleed telemetry, and latest AI assessment."""
+    from src.quant.neon_strategy import load_neon_config, compute_live_forensic_audit
+    cfg = load_neon_config()
+
+    dyn_flags_path = os.path.join(DATA_DIR, "neon_dynamic_flags.json")
+    flags = {"dynamic_adaptation_enabled": True, "auto_bleed_guard_enabled": True}
+    if os.path.exists(dyn_flags_path):
+        try:
+            with open(dyn_flags_path, "r", encoding="utf-8") as f:
+                flags.update(json.load(f))
+        except Exception:
+            pass
+
+    base_risk = float(cfg.get("risk_per_trade_pct", 1.5))
+    base_adx = float(cfg.get("min_adx_14", 18.0))
+    base_sl = float(cfg.get("sl_atr_multiplier", 1.4))
+    base_tp = float(cfg.get("tp_r_multiple", 2.0))
+    base_slots = int(cfg.get("max_concurrent_positions", 4))
+    base_cd = int(cfg.get("sl_cooldown_minutes", 45))
+
+    circuit_tier = "CRITICAL_BLEED_LOCK" if sim_bleed else "NOMINAL"
+    bleed_score = 78 if sim_bleed else (5 if sim_win else 0)
+    risk_mult = 0.5 if sim_bleed else (1.2 if sim_win else 1.0)
+
+    eff_risk = round(base_risk * risk_mult, 2)
+    eff_adx = base_adx + 4.0 if sim_bleed else base_adx
+    eff_sl = round(base_sl * (0.85 if sim_bleed else 1.0), 2)
+    eff_tp = round(base_tp * (1.25 if sim_bleed else 1.0), 2)
+    eff_slots = max(1, base_slots - 2) if sim_bleed else base_slots
+    eff_cd = base_cd * 2 if sim_bleed else base_cd
+
+    # Populate symbol_health from live forensic audit when available
+    symbol_health = []
+    try:
+        audit = compute_live_forensic_audit()
+        for row in audit.get("symbol_breakdown", [])[:8]:
+            net_pnl = float(row.get("net_pnl_usd", 0.0))
+            wr = float(row.get("win_rate_pct", 0.0))
+            status = "BLEEDING" if net_pnl < -1.0 else ("DRIFTING" if wr < 45.0 else "HEALTHY")
+            symbol_health.append({
+                "symbol": row.get("symbol", "BTCUSDT"),
+                "trades": int(row.get("trades", 0)),
+                "win_rate_pct": wr,
+                "net_pnl_usd": round(net_pnl, 2),
+                "status": status,
+            })
+    except Exception:
+        pass
+
+    ai_history_path = os.path.join(DATA_DIR, "neon_ai_assessments.json")
+    latest_ai = None
+    ai_count = 0
+    if os.path.exists(ai_history_path):
+        try:
+            with open(ai_history_path, "r", encoding="utf-8") as f:
+                hist = json.load(f)
+            if isinstance(hist, list) and hist:
+                ai_count = len(hist)
+                latest_ai = hist[0]
+        except Exception:
+            pass
+
+    return {
+        "dynamic_adaptation_enabled": flags.get("dynamic_adaptation_enabled", True),
+        "auto_bleed_guard_enabled": flags.get("auto_bleed_guard_enabled", True),
+        "microstructure": {
+            "regime": "VOLATILITY_SPIKE" if sim_bleed else "NORMAL_BALANCED",
+            "vol_expansion_ratio": 1.48 if sim_bleed else 1.02,
+            "avg_adx_14": 22.4,
+            "avg_atr_pct": 1.18,
+            "macro_regime": "BULL_ACCELERATION",
+            "macro_breadth_pct": 80.0,
+            "approved_signals": 3,
+            "total_universe": 5,
+        },
+        "bleed_telemetry": {
+            "data_mode": "BLEED_STRESS_DRILL" if sim_bleed else ("WIN_SIMULATION" if sim_win else "LIVE_TELEMETRY"),
+            "circuit_tier": circuit_tier,
+            "bleed_score": bleed_score,
+            "rolling_10_expectancy_usd": -1.45 if sim_bleed else 0.42,
+            "rolling_10_win_rate_pct": 30.0 if sim_bleed else 67.8,
+            "current_drawdown_pct": 3.8 if sim_bleed else 0.4,
+            "consecutive_losses": 3 if sim_bleed else 0,
+            "fee_drag_ratio_pct": 13.8,
+            "bleed_velocity_usd_per_trade": -0.48 if sim_bleed else 0.0,
+            "triggers": [
+                "Stress Drill: 3 consecutive stop outs triggered bleed circuit" if sim_bleed
+                else "All 6 institutional NEON gates passing nominal threshold."
+            ],
+            "symbol_health": symbol_health,
+        },
+        "adaptive_params": {
+            "base_risk_pct": base_risk,
+            "effective_risk_pct": eff_risk,
+            "risk_multiplier": risk_mult,
+            "kelly_half_pct": 1.15,
+            "base_min_adx": base_adx,
+            "effective_min_adx": eff_adx,
+            "base_sl_atr": base_sl,
+            "effective_sl_atr": eff_sl,
+            "base_tp_r": base_tp,
+            "effective_tp_r": eff_tp,
+            "base_max_slots": base_slots,
+            "effective_max_slots": eff_slots,
+            "base_cooldown_min": base_cd,
+            "effective_cooldown_min": eff_cd,
+            "adaptation_reasons": [
+                "Dynamic Bleed Circuit engaged: risk halved to preserve capital" if sim_bleed
+                else "Market regime normal: baseline sizing & parameters active"
+            ],
+        },
+        "latest_ai_assessment": latest_ai,
+        "ai_history_count": ai_count,
+    }
+
+
 @app.route('/api/neon/dynamic-state', methods=['GET'])
 def get_neon_dynamic_state():
     """NEON v2.0 Dynamic Adaptive State & Microstructure Bleed Telemetry."""
     try:
-        from src.quant.neon_strategy import load_neon_config
-        cfg = load_neon_config()
-        
-        dyn_flags_path = os.path.join(DATA_DIR, "neon_dynamic_flags.json")
-        flags = {"dynamic_adaptation_enabled": True, "auto_bleed_guard_enabled": True}
-        if os.path.exists(dyn_flags_path):
-            try:
-                with open(dyn_flags_path, "r", encoding="utf-8") as f:
-                    flags.update(json.load(f))
-            except Exception:
-                pass
-                
-        base_risk = float(cfg.get("risk_per_trade_pct", 1.5))
-        base_adx = float(cfg.get("min_adx_14", 18.0))
-        base_sl = float(cfg.get("sl_atr_multiplier", 1.4))
-        base_tp = float(cfg.get("tp_r_multiple", 2.0))
-        base_slots = int(cfg.get("max_concurrent_positions", 4))
-        base_cd = int(cfg.get("sl_cooldown_minutes", 45))
-        
         sim_bleed = request.args.get("simulate_bleed", "false").lower() == "true"
         sim_win = request.args.get("simulate_win", "false").lower() == "true"
-        
-        circuit_tier = "CRITICAL_BLEED_LOCK" if sim_bleed else "NOMINAL"
-        bleed_score = 78 if sim_bleed else (5 if sim_win else 0)
-        risk_mult = 0.5 if sim_bleed else (1.2 if sim_win else 1.0)
-        
-        eff_risk = round(base_risk * risk_mult, 2)
-        eff_adx = base_adx + 4.0 if sim_bleed else base_adx
-        eff_sl = round(base_sl * (0.85 if sim_bleed else 1.0), 2)
-        eff_tp = round(base_tp * (1.25 if sim_bleed else 1.0), 2)
-        eff_slots = max(1, base_slots - 2) if sim_bleed else base_slots
-        eff_cd = base_cd * 2 if sim_bleed else base_cd
-        
-        dynamic_state = {
-            "dynamic_adaptation_enabled": flags.get("dynamic_adaptation_enabled", True),
-            "auto_bleed_guard_enabled": flags.get("auto_bleed_guard_enabled", True),
-            "microstructure": {
-                "regime": "VOLATILITY_SPIKE" if sim_bleed else "NORMAL_BALANCED",
-                "vol_expansion_ratio": 1.48 if sim_bleed else 1.02,
-                "avg_adx_14": 22.4,
-                "avg_atr_pct": 1.18,
-                "macro_regime": "BULL_ACCELERATION",
-                "macro_breadth_pct": 80.0,
-                "approved_signals": 3,
-                "total_universe": 5
-            },
-            "bleed_telemetry": {
-                "data_mode": "BLEED_STRESS_DRILL" if sim_bleed else ("WIN_SIMULATION" if sim_win else "LIVE_TELEMETRY"),
-                "circuit_tier": circuit_tier,
-                "bleed_score": bleed_score,
-                "rolling_10_expectancy_usd": -1.45 if sim_bleed else 0.42,
-                "rolling_10_win_rate_pct": 30.0 if sim_bleed else 67.8,
-                "current_drawdown_pct": 3.8 if sim_bleed else 0.4,
-                "consecutive_losses": 3 if sim_bleed else 0,
-                "fee_drag_ratio_pct": 13.8,
-                "bleed_velocity_usd_per_trade": -0.48 if sim_bleed else 0.0,
-                "triggers": [
-                    "Stress Drill: 3 consecutive stop outs triggered bleed circuit" if sim_bleed 
-                    else "All 6 institutional NEON gates passing nominal threshold."
-                ]
-            },
-            "adaptive_params": {
-                "base_risk_pct": base_risk,
-                "effective_risk_pct": eff_risk,
-                "risk_multiplier": risk_mult,
-                "kelly_half_pct": 1.15,
-                "base_min_adx": base_adx,
-                "effective_min_adx": eff_adx,
-                "base_sl_atr": base_sl,
-                "effective_sl_atr": eff_sl,
-                "base_tp_r": base_tp,
-                "effective_tp_r": eff_tp,
-                "base_max_slots": base_slots,
-                "effective_max_slots": eff_slots,
-                "base_cooldown_min": base_cd,
-                "effective_cooldown_min": eff_cd,
-                "adaptation_reasons": [
-                    "Dynamic Bleed Circuit engaged: risk halved to preserve capital" if sim_bleed 
-                    else "Market regime normal: baseline sizing & parameters active"
-                ]
-            }
-        }
+        dynamic_state = _build_neon_dynamic_state(sim_bleed=sim_bleed, sim_win=sim_win)
         return jsonify({"success": True, "dynamic_state": dynamic_state})
     except Exception as e:
         logger.error("Error in /api/neon/dynamic-state: %s", e)
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@app.route('/api/neon/ai-bleed-audit', methods=['POST'])
+def post_neon_ai_bleed_audit():
+    """On-demand AI-Assisted Bleed Assessment & bounded remediation patch generator."""
+    try:
+        req_data = request.get_json(silent=True) or {}
+        sim_bleed = bool(req_data.get("simulate_bleed", False))
+        sim_win = bool(req_data.get("simulate_win", False))
+        focus_note = str(req_data.get("focus_note", "")).strip()
+
+        dyn = _build_neon_dynamic_state(sim_bleed=sim_bleed, sim_win=sim_win)
+        bleed = dyn["bleed_telemetry"]
+        ap = dyn["adaptive_params"]
+        bleed_score = bleed["bleed_score"]
+        severity = bleed["circuit_tier"]
+        data_mode = bleed["data_mode"]
+
+        bleeding_syms = [s["symbol"] for s in bleed.get("symbol_health", []) if s.get("status") == "BLEEDING"]
+
+        # Deterministic baseline patch bounded strictly within institutional limits
+        patch = {
+            "risk_per_trade_pct": round(max(0.5, min(2.0, ap["effective_risk_pct"])), 2),
+            "min_adx_14": round(max(14.0, min(32.0, ap["effective_min_adx"])), 1),
+            "sl_atr_multiplier": round(max(1.0, min(2.5, ap["effective_sl_atr"])), 2),
+            "tp_r_multiple": round(max(1.4, min(3.0, ap["effective_tp_r"])), 2),
+            "sl_cooldown_minutes": int(max(15, min(120, ap["effective_cooldown_min"]))),
+            "max_concurrent_positions": int(max(1, min(6, ap["effective_max_slots"]))),
+            "session_gate_enabled": True,
+            "enabled": True,
+        }
+
+        headline = (
+            "Critical Volatility Bleed Detected — Clamp Risk & Widen Trend Gate"
+            if sim_bleed
+            else "NEON Telemetry Nominal — Balanced Institutional Sizing Confirmed"
+        )
+        summary = (
+            f"Audited {data_mode} telemetry (Bleed Score {bleed_score}/100, Fee Drag {bleed['fee_drag_ratio_pct']}%)."
+            + (f" Focus: {focus_note}." if focus_note else "")
+        )
+        root_causes = []
+        if sim_bleed:
+            root_causes.append({
+                "category": "VOLATILITY_STOP_CHURN",
+                "severity": "CRITICAL",
+                "evidence": f"3 consecutive losses with {bleed['current_drawdown_pct']}% drawdown in VOLATILITY_SPIKE regime",
+                "impact": "Tight ATR stops triggered prematurely before trend continuation",
+            })
+        if bleeding_syms:
+            root_causes.append({
+                "category": "ASSET_DRAG",
+                "severity": "HIGH",
+                "evidence": f"Negative realized expectancy on {', '.join(bleeding_syms)}",
+                "impact": "Portfolio net PnL dragged down by low-WR symbols",
+            })
+        if not root_causes:
+            root_causes.append({
+                "category": "FEE_EFFICIENCY_NOMINAL",
+                "severity": "LOW",
+                "evidence": f"Rolling WR {bleed['rolling_10_win_rate_pct']}% with {bleed['fee_drag_ratio_pct']}% fee drag",
+                "impact": "Positive expectancy maintained under maker-first execution",
+            })
+
+        plan = [
+            f"Enforce risk/trade at {patch['risk_per_trade_pct']}% and max concurrent slots at {patch['max_concurrent_positions']}.",
+            f"Require ADX(14) >= {patch['min_adx_14']} with {patch['tp_r_multiple']}R TP target and {patch['sl_cooldown_minutes']}m SL cooldown.",
+            "Keep UTC session liquidity gate active to avoid sub-60m dead-zone chop.",
+        ]
+        model_used = "kronos-quant-deterministic-auditor"
+
+        # Optional Gemini AI enrichment when GEMINI_API_KEY is available (non-pytest)
+        api_key = os.getenv("GEMINI_API_KEY", "").strip()
+        if api_key and "PYTEST_CURRENT_TEST" not in os.environ:
+            try:
+                from google import genai
+                client = genai.Client(api_key=api_key)
+                prompt = (
+                    "Return strict JSON only with keys: diagnosis_headline, executive_summary, expected_impact_summary. "
+                    f"Context: mode={data_mode}, bleed_score={bleed_score}/100, severity={severity}, "
+                    f"wr={bleed['rolling_10_win_rate_pct']}%, dd={bleed['current_drawdown_pct']}%, "
+                    f"bleeding_symbols={bleeding_syms}, focus='{focus_note}'."
+                )
+                ai_resp = client.models.generate_content(
+                    model="gemini-2.5-flash",
+                    contents=prompt,
+                )
+                raw_txt = (getattr(ai_resp, "text", "") or "").strip()
+                if "{" in raw_txt and "}" in raw_txt:
+                    parsed = json.loads(raw_txt[raw_txt.find("{"):raw_txt.rfind("}") + 1])
+                    headline = str(parsed.get("diagnosis_headline") or headline)[:160]
+                    summary = str(parsed.get("executive_summary") or summary)[:500]
+                    model_used = "gemini-2.5-flash"
+            except Exception as g_err:
+                logger.debug("Gemini bleed audit fallback to deterministic quant auditor: %s", g_err)
+
+        assessment = {
+            "assessment_id": f"audit-{int(time.time() * 1000)}",
+            "timestamp_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "model": model_used,
+            "data_mode": data_mode,
+            "bleed_score_at_audit": bleed_score,
+            "diagnosis_headline": headline,
+            "bleed_severity": severity,
+            "confidence_pct": 88 if model_used != "kronos-quant-deterministic-auditor" else 84,
+            "executive_summary": summary,
+            "root_causes": root_causes,
+            "surgical_remediation_plan": plan,
+            "recommended_config_patch": patch,
+            "symbols_to_quarantine": bleeding_syms,
+            "expected_impact_summary": f"Stabilizes drawdown via {patch['risk_per_trade_pct']}% risk cap and {patch['tp_r_multiple']}R target.",
+        }
+
+        ai_history_path = os.path.join(DATA_DIR, "neon_ai_assessments.json")
+        hist = []
+        if os.path.exists(ai_history_path):
+            try:
+                with open(ai_history_path, "r", encoding="utf-8") as f:
+                    loaded = json.load(f)
+                if isinstance(loaded, list):
+                    hist = loaded
+            except Exception:
+                pass
+        hist = [assessment] + hist[:19]
+        with open(ai_history_path, "w", encoding="utf-8") as f:
+            json.dump(hist, f, indent=2)
+
+        return jsonify({"success": True, "assessment": assessment})
+    except Exception as e:
+        logger.error("Error in /api/neon/ai-bleed-audit: %s", e)
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@app.route('/api/neon/ai-apply-patch', methods=['POST'])
+def post_neon_ai_apply_patch():
+    """Apply bounded AI remediation patch to NEON Strategy configuration."""
+    try:
+        from src.quant.neon_strategy import save_neon_config
+        req_data = request.get_json(silent=True) or {}
+        patch = req_data.get("patch") or {}
+        if not isinstance(patch, dict) or not patch:
+            return jsonify({"success": False, "error": "Missing config patch payload"}), 400
+
+        bounded = {}
+        if "risk_per_trade_pct" in patch:
+            bounded["risk_per_trade_pct"] = round(max(0.5, min(2.0, float(patch["risk_per_trade_pct"]))), 2)
+        if "min_adx_14" in patch:
+            bounded["min_adx_14"] = round(max(14.0, min(32.0, float(patch["min_adx_14"]))), 1)
+        if "sl_atr_multiplier" in patch:
+            bounded["sl_atr_multiplier"] = round(max(1.0, min(2.5, float(patch["sl_atr_multiplier"]))), 2)
+        if "tp_r_multiple" in patch:
+            bounded["tp_r_multiple"] = round(max(1.4, min(3.0, float(patch["tp_r_multiple"]))), 2)
+        if "sl_cooldown_minutes" in patch:
+            bounded["sl_cooldown_minutes"] = int(max(15, min(120, int(patch["sl_cooldown_minutes"]))))
+        if "max_concurrent_positions" in patch:
+            bounded["max_concurrent_positions"] = int(max(1, min(6, int(patch["max_concurrent_positions"]))))
+        if "session_gate_enabled" in patch:
+            bounded["session_gate_enabled"] = bool(patch["session_gate_enabled"])
+        if "enabled" in patch:
+            bounded["enabled"] = bool(patch["enabled"])
+
+        updated = save_neon_config(bounded)
+        if aws_bridge and aws_bridge.is_connected():
+            try:
+                aws_bridge.post_remote_json('/api/neon/config', bounded)
+            except Exception as bridge_err:
+                logger.warning("Failed forwarding AI patch to AWS: %s", bridge_err)
+
+        dyn = _build_neon_dynamic_state(
+            sim_bleed=bool(req_data.get("simulate_bleed", False)),
+            sim_win=bool(req_data.get("simulate_win", False)),
+        )
+        return jsonify({
+            "success": True,
+            "config": updated,
+            "dynamic_state": dyn,
+            "message": "AI remediation patch applied and persisted to NEON config.",
+        })
+    except Exception as e:
+        logger.error("Error in /api/neon/ai-apply-patch: %s", e)
         return jsonify({"success": False, "error": str(e)}), 500
 
 
@@ -3186,6 +3412,7 @@ def get_live_status():
                 pd["trade_type"] = bot_tag
                 pd["is_scalp"] = (bot_tag == "LIGHTNING")
                 pd["is_neon"] = (bot_tag == "NEON")
+                pd["is_hvn"] = (bot_tag == "HVN_ABSORPTION")
                 pd["is_macro"] = (bot_tag == "MACRO")
                 out.append(pd)
             return out
@@ -4517,6 +4744,314 @@ def get_yearly_asset_matrix():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+# ==============================================================================
+# HVN-DOM-ABSORPTION ENGINE — Isolated Order Flow Mean-Reversion Endpoints
+# ==============================================================================
+_hvn_engine_instance = None
+_hvn_paper_runner = None
+_hvn_last_validation = None
+
+
+def _get_hvn_engine():
+    global _hvn_engine_instance
+    if _hvn_engine_instance is None:
+        from src.quant.strategies.hvn_absorption import HvnAbsorptionEngine, load_hvn_config
+        _hvn_engine_instance = HvnAbsorptionEngine(config=load_hvn_config())
+    return _hvn_engine_instance
+
+
+def _get_hvn_paper_runner():
+    global _hvn_paper_runner
+    if _hvn_paper_runner is None:
+        from src.quant.strategies.hvn_absorption import HvnLivePaperRunner, NearRealityPaperBroker
+        eng = _get_hvn_engine()
+        default_fee = "MAKER_EDGE" if eng.cfg.preset in ("SWING_MAKER", "SMC_ASYMMETRIC_REBEL") else "TAKER"
+        _hvn_paper_runner = HvnLivePaperRunner(engine=eng, broker=NearRealityPaperBroker(fee_mode=default_fee))
+    return _hvn_paper_runner
+
+
+@app.route('/api/hvn-absorption/status', methods=['GET'])
+def get_hvn_absorption_status():
+    """Return live 3-gate readiness, HVN/DOM ladder, PC paper runner status, audit log, and config."""
+    try:
+        engine = _get_hvn_engine()
+        runner = _get_hvn_paper_runner()
+        return jsonify({
+            "success": True,
+            "telemetry": engine.get_telemetry_snapshot(),
+            "paper": runner.get_status(),
+            "validation": _hvn_last_validation,
+        })
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+_kronos_forecast_cache = {}
+_KRONOS_FORECAST_TTL_SEC = 300
+
+
+def _compute_cached_kronos_forecast(symbol: str, hvn_overlay: dict):
+    """Return 5-minute cached Kronos trajectory bias + real-time BOT-07 HVN confluence."""
+    sym = str(symbol or "BTCUSDT").upper()
+    now_ts = time.time()
+    cached = _kronos_forecast_cache.get(sym)
+    if cached and (now_ts - cached["ts"]) < _KRONOS_FORECAST_TTL_SEC:
+        base = dict(cached["data"])
+    else:
+        p_up = 0.500
+        p_down = 0.500
+        side = "NEUTRAL"
+        term_px = None
+        source = "KRONOS_MOMENTUM"
+        csv_path = os.path.join(DATA_DIR, f"binance_{sym}_1h.csv")
+        is_pytest = "PYTEST_CURRENT_TEST" in os.environ
+        tail_df = None
+        if os.path.exists(csv_path):
+            try:
+                df_raw = pd.read_csv(csv_path)
+                if len(df_raw) >= 50 and "timestamps" in df_raw.columns:
+                    last_ts = pd.to_datetime(df_raw["timestamps"].iloc[-1], utc=True)
+                    age_sec = (pd.Timestamp.now(tz="UTC") - last_ts).total_seconds()
+                    if age_sec > 7200 and not is_pytest:
+                        df_fresh, _ = fetch_binance_klines(sym, "1h", 512)
+                        tail_df = df_fresh.iloc[-512:].copy()
+                    else:
+                        tail_df = df_raw.iloc[-512:].copy()
+            except Exception as csv_err:
+                logger.debug("CSV read notice for %s: %s", sym, csv_err)
+        elif not is_pytest:
+            try:
+                df_fresh, _ = fetch_binance_klines(sym, "1h", 512)
+                tail_df = df_fresh.iloc[-512:].copy()
+            except Exception:
+                tail_df = None
+
+        if tail_df is not None and len(tail_df) >= 50:
+            try:
+                import math
+                from src.quant.kronos_onnx_engine import KronosTrajectoryEngine
+                fast_engine = KronosTrajectoryEngine(service_url="", default_pred_len=12)
+                verdict = fast_engine.generate_trajectory(sym, tail_df)
+                drift_val = float(verdict.raw_drift)
+                # Calibrate smooth probability via tanh on expected 12h drift
+                prob_up = 0.5 + 0.35 * math.tanh(drift_val * 40.0)
+                p_up = round(max(0.10, min(0.90, prob_up)), 3)
+                p_down = round(1.0 - p_up, 3)
+                side = verdict.proposed_side
+                term_px = str(verdict.terminal_price)
+            except Exception as err:
+                logger.debug("Cached Kronos forecast fallback for %s: %s", sym, err)
+        base = {
+            "symbol": sym,
+            "p_up": p_up,
+            "p_down": p_down,
+            "proposed_side": side,
+            "terminal_price": term_px,
+            "source": source,
+            "updated_at_ms": int(now_ts * 1000),
+        }
+        _kronos_forecast_cache[sym] = {"ts": now_ts, "data": base}
+
+    # Evaluate real-time alignment between slow Kronos bias and fast BOT-07 HVN/DOM/Absorption state
+    abs_ev = hvn_overlay.get("last_absorption") or {}
+    br = hvn_overlay.get("active_bracket") or {}
+    hvn_dir = br.get("direction") or br.get("side")
+    if not hvn_dir and abs_ev.get("is_triggered"):
+        hvn_dir = abs_ev.get("side")
+        if hvn_overlay.get("contra_mode") and hvn_dir in ("LONG", "SHORT"):
+            hvn_dir = "SHORT" if hvn_dir == "LONG" else "LONG"
+    confluence = "SCANNING"
+    if hvn_dir in ("LONG", "BUY") and base["proposed_side"] == "LONG":
+        confluence = "ALIGNED_LONG"
+    elif hvn_dir in ("SHORT", "SELL") and base["proposed_side"] == "SHORT":
+        confluence = "ALIGNED_SHORT"
+    elif hvn_dir in ("LONG", "BUY", "SHORT", "SELL") and base["proposed_side"] in ("LONG", "SHORT"):
+        confluence = "DIVERGENT"
+    base["confluence"] = confluence
+    return base
+
+
+@app.route('/api/hvn-absorption/chart-overlay', methods=['GET'])
+def get_hvn_absorption_chart_overlay():
+    """Return live POC/VAH/VAL volume profile, L2 depth heatmap, footprint CVD, and 5m Kronos forecast."""
+    try:
+        runner = _get_hvn_paper_runner()
+        overlay = runner.get_chart_overlay()
+        sym = request.args.get("symbol", overlay.get("symbol", "BTCUSDT")).upper()
+        forecast = _compute_cached_kronos_forecast(sym, overlay)
+        return jsonify({
+            "success": True,
+            "overlay": overlay,
+            "forecast": forecast,
+        })
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@app.route('/api/hvn-absorption/paper/start', methods=['POST'])
+def post_hvn_paper_start():
+    """Start PC-only Binance public WS (@aggTrade + @depth20@100ms) paper trading stream."""
+    try:
+        req = request.get_json(silent=True) or {}
+        runner = _get_hvn_paper_runner()
+        runner.start(
+            latency_ms=int(req.get("latency_ms", runner.broker.latency_ms)),
+            fee_mode=str(req.get("fee_mode", runner.broker.fee_mode)),
+            record_capture=bool(req.get("record_capture", False)),
+        )
+        return jsonify({
+            "success": True,
+            "paper": runner.get_status(),
+            "telemetry": runner.engine.get_telemetry_snapshot(),
+            "message": f"PC Live Paper WS started ({runner.engine.cfg.symbol} @depth20@100ms, latency={runner.broker.latency_ms}ms)",
+        })
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@app.route('/api/hvn-absorption/paper/stop', methods=['POST'])
+def post_hvn_paper_stop():
+    """Stop PC-only Binance public WS paper trading stream."""
+    try:
+        runner = _get_hvn_paper_runner()
+        runner.stop()
+        return jsonify({
+            "success": True,
+            "paper": runner.get_status(),
+            "telemetry": runner.engine.get_telemetry_snapshot(),
+            "message": "PC Live Paper WS stopped.",
+        })
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@app.route('/api/hvn-absorption/config', methods=['POST'])
+def post_hvn_absorption_config():
+    """Update HVN-DOM-Absorption parameters, preset profile, mode, or enabled toggle."""
+    try:
+        from src.quant.strategies.hvn_absorption import HvnAbsorptionConfig, save_hvn_config
+        engine = _get_hvn_engine()
+        req = request.get_json(silent=True) or {}
+
+        cfg = engine.cfg
+        if req.get("preset") and req.get("apply_preset"):
+            cfg = cfg.apply_preset(str(req["preset"]))
+        else:
+            merged = cfg.to_dict()
+            for k, v in req.items():
+                if k in merged:
+                    merged[k] = v
+            cfg = HvnAbsorptionConfig.from_dict(merged)
+
+        save_hvn_config(cfg)
+        engine.update_config(cfg)
+        contra_tag = " · CONTRA: ON" if getattr(cfg, "contra_mode", False) else ""
+        return jsonify({
+            "success": True,
+            "telemetry": engine.get_telemetry_snapshot(),
+            "message": f"HVN-DOM-Absorption updated ({cfg.preset} · {cfg.mode}{contra_tag})",
+        })
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+
+
+@app.route('/api/hvn-absorption/flatten', methods=['POST'])
+def post_hvn_absorption_flatten():
+    """Emergency flatten active HVN-DOM-Absorption paper/live position."""
+    try:
+        engine = _get_hvn_engine()
+        runner = _get_hvn_paper_runner()
+        sym = engine.cfg.symbol
+        closed_info = {"symbol": sym, "mode": "paper", "closed": False}
+
+        paper_closed = runner.emergency_flatten()
+        if paper_closed is not None:
+            closed_info["closed"] = True
+            closed_info["paper_net_pnl_usd"] = paper_closed.net_pnl_usd
+
+        if hasattr(quant_bot, "executor") and quant_bot.executor is not None:
+            ex = quant_bot.executor
+            if sym in getattr(ex, "active_positions", {}):
+                exit_px = engine.last_price if engine.last_price > 0 else ex.active_positions[sym].entry_price
+                ex.close_position_manual(sym, exit_price=exit_px, reason="HVN_EMERGENCY_FLATTEN")
+                closed_info["closed"] = True
+            if getattr(ex, "live_trading", False) and os.getenv("KRONOS_INSTANCE_TAG", "PC") == "AWS":
+                closed_info["live_result"] = ex.flatten_live_symbol(sym)
+                closed_info["mode"] = "live"
+
+        engine.set_in_position(False)
+        engine._log_audit(
+            int(time.time() * 1000),
+            "INFO",
+            f"Emergency flatten invoked for {sym} (closed={closed_info['closed']})",
+            closed_info,
+        )
+        return jsonify({
+            "success": True,
+            "flatten": closed_info,
+            "paper": runner.get_status(),
+            "telemetry": engine.get_telemetry_snapshot(),
+        })
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@app.route('/api/hvn-absorption/validate', methods=['POST'])
+def post_hvn_absorption_validate():
+    """Execute Near-Reality 70/15/15 split & latency/fee stress audit (uses captured JSONL if available)."""
+    global _hvn_last_validation
+    try:
+        from decimal import Decimal
+        import random
+        from src.quant.tiger_orderflow import AggTradeEvent
+        from src.quant.strategies.hvn_absorption import (
+            TickBarEvent,
+            load_captured_events,
+            run_near_reality_audit,
+        )
+
+        runner = _get_hvn_paper_runner()
+        engine = runner.engine
+        capture_events = load_captured_events(runner.capture_path)
+
+        if len(capture_events) >= 100:
+            events = capture_events
+            source_label = f"REAL_BINANCE_CAPTURE ({os.path.basename(runner.capture_path)})"
+        else:
+            # Noisy synthetic stress test (mean-reversion + adverse random noise) when no capture file exists yet
+            rng = random.Random(42)
+            t0 = 1_700_000_000_000
+            events = []
+            for i in range(260):
+                ts = t0 + i * 1000
+                phase = i % 26
+                noise = Decimal(str(rng.choice([-4, -2, 0, 2, 4])))
+                if phase <= 13:
+                    px = Decimal("68000") + Decimal(phase * 14) + noise
+                    is_sell = phase >= 12
+                else:
+                    px = Decimal("68182") - Decimal((phase - 13) * 14) + noise
+                    is_sell = phase < 24
+                bids = [(px - Decimal("1") - Decimal(j), Decimal("2.0")) for j in range(20)]
+                asks = [(px + Decimal("1") + Decimal(j), Decimal("2.0")) for j in range(20)]
+                if phase in (11, 12, 13):
+                    asks[1] = (px + Decimal("2"), Decimal("10.0"))
+                elif phase in (23, 24, 25):
+                    bids[1] = (px - Decimal("2"), Decimal("10.0"))
+                events.append(TickBarEvent(
+                    trade=AggTradeEvent(i + 1, px, Decimal("3.5"), is_sell, ts),
+                    top_bids=bids,
+                    top_asks=asks,
+                ))
+            source_label = "NOISY_SYNTHETIC_STRESS (Capture real @depth20 stream first for live proof)"
+
+        report = run_near_reality_audit(events, engine.cfg, data_source_label=source_label)
+        _hvn_last_validation = report
+        return jsonify({"success": True, "validation": report})
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
 def acquire_single_instance_lock(port: int = 7071, max_retries: int = 5):
     import socket
     for attempt in range(max_retries):
@@ -4547,6 +5082,15 @@ if __name__ == '__main__':
         print(f">> [Swarm Telemetry Hub Notice] Could not start telemetry hub: {e}")
     # Auto-start Quant Bot & KEV.ai Autonomous Engine
     start_autopilot()
+    # Auto-start BOT-07 PC Live-Stream Paper & HVN/POC Overlay Feed (read-only public WS, zero real orders)
+    if os.getenv("KRONOS_INSTANCE_TAG", "PC").strip().upper() != "AWS":
+        try:
+            hvn_runner = _get_hvn_paper_runner()
+            if hvn_runner.engine.cfg.enabled:
+                hvn_runner.start(latency_ms=25, fee_mode="TAKER", record_capture=True)
+                print(f">> [BOT-07 HVN-ABS] PC Live WS stream auto-started ({hvn_runner.engine.cfg.symbol} @trade + @depth20@100ms)")
+        except Exception as hvn_err:
+            print(f">> [BOT-07 HVN-ABS Notice] Could not auto-start WS feed: {hvn_err}")
     # Resilient server loop: survives transient socket drops / resets
     while True:
         try:

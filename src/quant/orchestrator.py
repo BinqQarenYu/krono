@@ -83,7 +83,8 @@ class QuantBotOrchestrator:
         enable_volume_profile_veto: bool = True,
         require_neural_model: bool = True,
         tiger_scout_bridge: Optional[TigerScoutBridge] = None,
-        enable_tiger_scout: bool = True
+        enable_tiger_scout: bool = True,
+        darwin_router: Optional[Any] = None
     ):
         self.symbols_config = symbols_config or TOP_10_SYMBOLS
         self.risk_config = risk_config or DEFAULT_RISK_CONFIG
@@ -93,6 +94,7 @@ class QuantBotOrchestrator:
         self.require_neural_model = require_neural_model
         self.enable_tiger_scout = enable_tiger_scout
         self.tiger_scout_bridge = tiger_scout_bridge or (TigerScoutBridge() if enable_tiger_scout else None)
+        self.darwin_router = darwin_router
 
         # Post-Exit Quarantine / Cooldown tracker (symbol -> {expires_utc, reason, ...})
         self.symbol_cooldowns: Dict[str, Dict[str, Any]] = {}
@@ -438,6 +440,27 @@ class QuantBotOrchestrator:
 
             if trajectory.proposed_side == "NEUTRAL":
                 continue
+
+            # Darwin Habitat Gate (Macro Storm -> Cell A on Macro Plane; Cell C & Warmup Shield)
+            if self.darwin_router is not None:
+                from src.quant.darwin.models import BotSpecies
+                prop_side_dw = "BUY" if trajectory.proposed_side == "LONG" else "SELL"
+                dw_dec = self.darwin_router.evaluate_habitat(
+                    symbol=symbol,
+                    bot_species=BotSpecies.MACRO_STORM,
+                    proposed_side=prop_side_dw,
+                )
+                if not dw_dec.approved:
+                    decisions[symbol] = KEVDecision(
+                        approved=False,
+                        symbol=symbol,
+                        side="NEUTRAL",
+                        veto_gate_failed="DARWIN_HABITAT_VETO",
+                        veto_reason=f"VETO: Darwin Macro Habitat blocked {symbol} ({dw_dec.cell.value}): {dw_dec.reason}",
+                        ticket=None,
+                        adversarial_notes=f"Darwin 2D Regime Shield active (x_t={dw_dec.x_t}, y_t={dw_dec.y_t}, R_drag={dw_dec.r_drag})."
+                    )
+                    continue
 
             # Directional Flip Hysteresis (Lesson #41): Veto opposite-direction entries within 30m of a loss
             # Exception: Systemic regime surge (breadth >= 70% in BULL_EXPANSION for BUY, or <= 20% in BEAR_DISTRIBUTION for SELL)

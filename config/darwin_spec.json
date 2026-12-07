@@ -1,0 +1,70 @@
+{
+  "version": "1.0.0",
+  "engine_name": "Kronos Darwin Natural Selection & Regime Habitat Core",
+  "scope": {
+    "exchange": "BINANCE_USDM_CRYPTO_PERPS",
+    "quote_asset": "USDT",
+    "excluded_bots": ["NEON"],
+    "excluded_symbols": [
+      "USDCUSDT", "FDUSDUSDT", "TUSDUSDT", "EURUSDT", "BUSDUSDT",
+      "DAIUSDT", "USDPUSDT", "AEURUSDT", "USTCUSDT", "NVDAUSDT", "TQQQUSDT"
+    ],
+    "max_24h_abs_change_pct": "35.0"
+  },
+  "arena": {
+    "observation_pool_size": 50,
+    "execution_ring_size": 12,
+    "min_24h_turnover_usd": "15000000",
+    "max_spread_bps": "25.0",
+    "max_tick_age_ms": 5000,
+    "min_persistence_bars": 3,
+    "warmup_bars_micro": 55,
+    "warmup_bars_macro": 120,
+    "k_chop_evict_bars": 6,
+    "ev_eval_window": 5,
+    "cooldown_bench_bars": 20,
+    "swap_hysteresis_delta": "0.12"
+  },
+  "regime": {
+    "tau_x": "0.35",
+    "tau_y": "0.55",
+    "delta_x_in": "0.08",
+    "delta_x_out": "0.06",
+    "delta_y_in": "0.07",
+    "delta_y_out": "0.05",
+    "cooldown_bars_corner_jump": 3,
+    "max_r_drag": "0.30",
+    "min_ev_net_pct": "0.0050",
+    "jump_ratio_toxic_threshold": "0.55",
+    "kelly_friction_alpha": "0.65",
+    "max_position_kelly": "0.25",
+    "small_account_equity_ceiling_usd": "2500.00",
+    "small_account_notional_cap_usd": "50.00"
+  },
+  "stream_guard": {
+    "weight_cap_1m": 2400,
+    "yellow_ratio": "0.50",
+    "red_ratio": "0.75",
+    "max_ws_streams": 1024,
+    "swap_batch_interval_seconds": 300,
+    "max_swaps_per_batch": 5,
+    "max_ws_control_frames_per_sec": 4
+  },
+  "evolution": {
+    "pc_only_enforcement": true,
+    "purge_bars": 6,
+    "embargo_bars": 6,
+    "min_trades_per_fold": 15,
+    "min_oos_improvement_ratio": "0.10",
+    "min_consecutive_folds": 2,
+    "drawdown_penalty_weight": "1.50",
+    "flip_rate_penalty_weight": "0.50",
+    "min_reward_risk_ratio": "1.50"
+  },
+  "habitat_routing": {
+    "CELL_A_TREND": ["MACRO_STORM", "APEX_SCALPER"],
+    "CELL_B_RANGE": ["HVN_ABSORPTION"],
+    "CELL_C_TOXIC_CHOP": [],
+    "CELL_D_VOL_IMPULSE": ["STALKING_TIGER"]
+  }
+}
