@@ -163,14 +163,30 @@ class AlphaPolicyValueNet(nn.Module):
         beta1, beta2, eps, weight_decay = 0.9, 0.999, 1e-8, 1e-4
 
         x = torch.tensor([r.state_vector for r in records], dtype=torch.float32)
-        actions = torch.tensor([int(r.action_taken) for r in records], dtype=torch.long)
         returns = torch.tensor([float(r.net_return_pct) for r in records], dtype=torch.float32)
         weights = torch.tensor([max(0.0, float(r.effective_weight)) for r in records], dtype=torch.float32)
+
+        # AlphaZero Counterfactual Policy Targets:
+        # - Net-profitable trades (return > 0) reinforce the taken action (ENTER_LONG / ENTER_SHORT / HOLD).
+        # - Losing or fee-killed trades (return <= 0) teach counterfactual HOLD (0) so ALPHA learns
+        #   explicitly when to VETO losing setups instead of blindly imitating losses!
+        target_actions = torch.tensor(
+            [
+                int(r.action_taken) if float(r.net_return_pct) > 0.0 else int(AlphaAction.HOLD)
+                for r in records
+            ],
+            dtype=torch.long,
+        )
 
         w_sum = float(weights.sum().item())
         if w_sum <= 0.0:
             return {"loss": 0.0, "policy_loss": 0.0, "value_loss": 0.0}
         norm_w = weights / w_sum
+
+        # Emphasize decisive real wins/losses over flat noise while preserving provenance weights
+        mag_boost = 1.0 + torch.clamp(torch.abs(returns) / max(advantage_beta, 1e-4), min=0.0, max=3.0)
+        pol_w = norm_w * mag_boost
+        pol_w = pol_w / pol_w.sum().clamp(min=1e-8)
 
         last_loss = 0.0
         last_p_loss = 0.0
@@ -183,23 +199,19 @@ class AlphaPolicyValueNet(nn.Module):
             logits, val_pred = self.forward(x)
             val_s = val_pred.squeeze(-1)
 
-            # Weighted Value MSE loss
-            v_loss = torch.sum(norm_w * ((val_s - returns) ** 2))
+            # Value Smooth-L1 loss in percentage-point units (fixes 10,000x gradient scale imbalance
+            # vs raw fractional MSE so Value(s) calibrates strongly alongside Policy(a|s)).
+            v_loss = torch.sum(
+                norm_w * F.smooth_l1_loss(val_s * 100.0, returns * 100.0, reduction="none", beta=0.5)
+            )
 
-            # Advantage-weighted Policy cross-entropy (reinforces friction-positive actions)
-            with torch.no_grad():
-                adv = returns - val_s.detach()
-                adv_w = torch.exp(torch.clamp(adv / max(advantage_beta, 1e-4), min=-2.0, max=2.0))
-                pol_w = norm_w * adv_w
-                pol_w = pol_w / pol_w.sum().clamp(min=1e-8)
-
-            ce = F.cross_entropy(logits, actions, reduction="none")
+            ce = F.cross_entropy(logits, target_actions, reduction="none")
             p_loss = torch.sum(pol_w * ce)
 
             probs = F.softmax(logits, dim=-1).clamp(min=1e-12)
             entropy = -(probs * torch.log(probs)).sum(dim=-1).mean()
 
-            loss = p_loss + (2.0 * v_loss) - (entropy_coef * entropy)
+            loss = p_loss + v_loss - (entropy_coef * entropy)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(params, max_norm=1.0)
 

@@ -710,3 +710,42 @@ def test_alpha_learns_from_all_fleet_and_neon_readonly_without_gigo(tmp_path):
     assert digest["neon_learnings"]["read_only_airgapped"] is True
     compact = compact_knowledge_for_prompt(digest)
     assert "neon_readonly" in compact
+
+
+def test_policy_value_net_learns_counterfactual_hold_on_losses_and_value_calibration():
+    """Verifies Brain A learns HOLD on losing setups, ENTER_LONG on winning setups, and calibrates Value(s)."""
+    win_vec = (0.8, 0.9, 0.7, 0.2, 0.1, 0.1, 0.1, 0.85, 0.2, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.1, 0.5)
+    loss_vec = (-0.8, -0.9, -0.7, 0.8, 0.7, 0.8, 0.8, -0.1, 0.85, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.4, -0.5)
+
+    recs = []
+    for i in range(25):
+        rw = _make_fleet_record(f"w_{i}", provenance=TradeProvenance.LIVE, net_ret="0.0250", entry_ts_ms=10_000 + i * 1000)
+        rw.state_vector = win_vec
+        rw.effective_weight = Decimal("12.500000")
+        recs.append(rw)
+        rl = _make_fleet_record(f"l_{i}", provenance=TradeProvenance.LIVE, net_ret="-0.0250", entry_ts_ms=50_000 + i * 1000)
+        rl.state_vector = loss_vec
+        rl.effective_weight = Decimal("12.500000")
+        recs.append(rl)
+
+    net = AlphaPolicyValueNet()
+    net.train_on_records(recs, epochs=45, lr=5e-3, seed=42)
+
+    st_win = AlphaStateTensor(
+        symbol="BTCUSDT", timestamp_ms=1, plane=RegimePlane.MICRO, liquidity_tier="TIER1_MAJOR",
+        obi=0.8, cvd_z_tanh=0.9, stoikov_skew_tanh=0.7, atr_ratio_norm=0.2, jump_ratio=0.1,
+        spread_bps_norm=0.1, depth_thinness=0.1, x_t=0.85, y_t=0.2, cell=RegimeCell.CELL_A_TREND,
+        pos_direction=0.0, unrealized_pnl_atr=0.0, bars_held_norm=0.0, r_drag_norm=0.1, btc_tide_1m_tanh=0.5,
+    )
+    st_loss = AlphaStateTensor(
+        symbol="BTCUSDT", timestamp_ms=2, plane=RegimePlane.MICRO, liquidity_tier="TIER1_MAJOR",
+        obi=-0.8, cvd_z_tanh=-0.9, stoikov_skew_tanh=-0.7, atr_ratio_norm=0.8, jump_ratio=0.7,
+        spread_bps_norm=0.8, depth_thinness=0.8, x_t=-0.1, y_t=0.85, cell=RegimeCell.CELL_C_TOXIC_CHOP,
+        pos_direction=0.0, unrealized_pnl_atr=0.0, bars_held_norm=0.0, r_drag_norm=0.4, btc_tide_1m_tanh=-0.5,
+    )
+    inf_w = net.predict(st_win, deterministic=True)
+    inf_l = net.predict(st_loss, deterministic=True)
+    assert inf_w.action == AlphaAction.ENTER_LONG
+    assert inf_l.action == AlphaAction.HOLD
+    assert inf_w.predicted_value_pct > Decimal("0.0100")
+    assert inf_l.predicted_value_pct < Decimal("-0.0100")

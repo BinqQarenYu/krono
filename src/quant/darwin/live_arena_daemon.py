@@ -675,6 +675,15 @@ class DarwinLiveArenaDaemon:
     def persist_snapshot(self) -> None:
         try:
             payload = self.build_dashboard_payload()
+            # Include live 18D state vectors for cross-process AlphaExperienceRecorder (e.g. tiger_worker.py)
+            sv_map: Dict[str, Any] = {}
+            for row in payload.get("slots", [])[:60]:
+                sym = row.get("symbol")
+                if sym:
+                    sv = self.get_live_state_vector(sym)
+                    if sv is not None:
+                        sv_map[sym] = sv
+            payload["state_vectors"] = sv_map
             parent = os.path.dirname(self.state_path)
             if parent:
                 os.makedirs(parent, exist_ok=True)
@@ -770,6 +779,23 @@ class DarwinFileSnapshotRouter:
             return self._cache
         except Exception:
             return None
+
+    def get_live_state_vector(
+        self,
+        symbol: str,
+        pos_direction: float = 0.0,
+        unrealized_pnl_atr: float = 0.0,
+        bars_held_norm: float = 0.0,
+    ) -> Optional[Dict[str, Any]]:
+        """Cross-process read-only 18D live state vector lookup from data/darwin_arena_state.json."""
+        snap = self._load()
+        if not snap:
+            return None
+        sv_map = snap.get("state_vectors") or {}
+        entry = sv_map.get(symbol.upper())
+        if not entry or len(entry.get("state_vector", [])) != 18:
+            return None
+        return dict(entry)
 
     def evaluate_habitat(
         self,

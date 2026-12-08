@@ -97,7 +97,8 @@ class ApexScalperEngine:
         min_score_threshold: Decimal = Decimal("0.35"),
         max_duration_seconds: int = 900,
         cooldown_seconds: int = 900,
-        darwin_router: Optional[Any] = None
+        darwin_router: Optional[Any] = None,
+        experience_recorder: Optional[Any] = None
     ):
         self.symbols_config = symbols_config or ALL_SUPPORTED_SYMBOLS
         self.risk_config = risk_config or DEFAULT_RISK_CONFIG
@@ -105,6 +106,7 @@ class ApexScalperEngine:
         self.max_duration_seconds = max_duration_seconds
         self.cooldown_seconds = cooldown_seconds
         self.darwin_router = darwin_router
+        self.experience_recorder = experience_recorder
         
         # State: Strictly one active scalp position (N=1)
         self.active_scalp: Optional[ActiveScalpState] = None
@@ -543,6 +545,17 @@ class ApexScalperEngine:
             ratchet_active=False,
             is_counter_trend=candidate.is_counter_trend
         )
+        if self.experience_recorder is not None:
+            try:
+                self.experience_recorder.capture_entry_state(
+                    trade_key=self.active_scalp.position_id,
+                    bot_id="APEX_SCALPER",
+                    symbol=self.active_scalp.symbol,
+                    side=self.active_scalp.side,
+                    entry_ts_ms=int(current_time_utc.timestamp() * 1000),
+                )
+            except Exception:
+                pass
         return self.active_scalp
 
     def update_in_trade_path(self, current_price: Decimal) -> None:
@@ -822,6 +835,35 @@ class ApexScalperEngine:
 
         # Free the slot (N=1)
         self.active_scalp = None
+        if self.experience_recorder is not None:
+            try:
+                from src.quant.alpha.schemas import TradeProvenance
+                notl = max(Decimal("5"), pos.notional_usd)
+                net_r = (Decimal(str(telemetry.return_pct)) / Decimal("100")).quantize(Decimal("0.0001"))
+                fee_r = (exchange_fees_usd / notl).quantize(Decimal("0.0001")) if notl > Decimal("0") else Decimal("0.0010")
+                entry_ms = int(pos.entry_time_utc.timestamp() * 1000)
+                exit_ms = max(entry_ms, int(current_time_utc.timestamp() * 1000))
+                self.experience_recorder.seal_closed_trade(
+                    trade_key=pos.position_id,
+                    bot_id="APEX_SCALPER",
+                    symbol=pos.symbol,
+                    side=pos.side,
+                    provenance=TradeProvenance.LIVE if trade_mode == "LIVE" else TradeProvenance.REALISTIC_PAPER,
+                    strategy_archetype="TREND",
+                    entry_price=pos.entry_price,
+                    exit_price=exit_price,
+                    stop_loss=pos.stop_loss,
+                    take_profit=pos.take_profit,
+                    notional_usd=notl,
+                    expected_slippage_pct=Decimal("0.0008"),
+                    realized_slippage_pct=Decimal("0.0008"),
+                    fee_pct=max(Decimal("0.0004"), fee_r),
+                    net_return_pct=net_r,
+                    entry_ts_ms=entry_ms,
+                    exit_ts_ms=exit_ms,
+                )
+            except Exception:
+                pass
 
         # Post-Exit Quarantine: Quarantines symbol to prevent immediate churn and double-fee bleeding
         self.register_symbol_cooldown(

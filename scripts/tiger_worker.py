@@ -164,7 +164,12 @@ def run_scan_once(cfg: TigerMasterConfig) -> None:
     """Execute a single live scan of Binance USD(S)-M Top 150 and print Hot Prey candidates."""
     logger.info("Initializing Live Tiger Sieve against Binance USD(S)-M public endpoint...")
     from src.quant.darwin.live_arena_daemon import DarwinFileSnapshotRouter
+    from src.quant.alpha.experience_recorder import AlphaExperienceRecorder
     darwin_snapshot_router = DarwinFileSnapshotRouter("data/darwin_arena_state.json")
+    alpha_recorder = AlphaExperienceRecorder(
+        ledger_path=os.path.join(PROJECT_ROOT, "data", "alpha_experiences.jsonl"),
+        darwin_daemon=darwin_snapshot_router,
+    )
     scanner = TigerUniverseScanner(
         master_config=cfg,
         fetcher_func=fetch_live_binance_tickers,
@@ -218,7 +223,12 @@ def run_realtime_paper_trading(cfg: TigerMasterConfig, is_paper: bool = True, qu
     print("=" * 92 + "\n")
 
     from src.quant.darwin.live_arena_daemon import DarwinFileSnapshotRouter
+    from src.quant.alpha.experience_recorder import AlphaExperienceRecorder
     darwin_snapshot_router = DarwinFileSnapshotRouter("data/darwin_arena_state.json")
+    alpha_recorder = AlphaExperienceRecorder(
+        ledger_path=os.path.join(PROJECT_ROOT, "data", "alpha_experiences.jsonl"),
+        darwin_daemon=darwin_snapshot_router,
+    )
     scanner = TigerUniverseScanner(
         master_config=cfg,
         fetcher_func=fetch_live_binance_tickers,
@@ -567,6 +577,29 @@ def run_realtime_paper_trading(cfg: TigerMasterConfig, is_paper: bool = True, qu
                     net_usd = pnl_bd.net_pnl_usd
                     net_is_win = pnl_bd.is_net_win
                     duration_s = int((now_utc - pos.entry_time_utc).total_seconds())
+                    try:
+                        from src.quant.alpha.schemas import TradeProvenance
+                        alpha_recorder.seal_closed_trade(
+                            trade_key=pos_id,
+                            bot_id="STALKING_TIGER",
+                            symbol=pos.symbol,
+                            side=pos.side,
+                            provenance=TradeProvenance.REALISTIC_PAPER if is_paper else TradeProvenance.LIVE,
+                            strategy_archetype="IMPULSE",
+                            entry_price=pos.entry_price,
+                            exit_price=actual_exit_price,
+                            stop_loss=pos.stop_loss,
+                            take_profit=pos.take_profit,
+                            notional_usd=notional_traded,
+                            expected_slippage_pct=Decimal("0.0008"),
+                            realized_slippage_pct=Decimal("0.0008"),
+                            fee_pct=total_fee_pct,
+                            net_return_pct=net_ret,
+                            entry_ts_ms=int(pos.entry_time_utc.timestamp() * 1000),
+                            exit_ts_ms=int(now_utc.timestamp() * 1000),
+                        )
+                    except Exception:
+                        pass
 
                     mfe_pct = Decimal("0")
                     mae_pct = Decimal("0")
@@ -832,6 +865,16 @@ def run_realtime_paper_trading(cfg: TigerMasterConfig, is_paper: bool = True, qu
                             if live_pos_id:
                                 pos_obj.position_id = live_pos_id
                             pos_last_tick_ts_ms[pos_obj.position_id] = int(now_utc.timestamp() * 1000)
+                            try:
+                                alpha_recorder.capture_entry_state(
+                                    trade_key=pos_obj.position_id,
+                                    bot_id="STALKING_TIGER",
+                                    symbol=pos_obj.symbol,
+                                    side=pos_obj.side,
+                                    entry_ts_ms=int(now_utc.timestamp() * 1000),
+                                )
+                            except Exception:
+                                pass
                         logger.info(
                             f"[TIGER POUNCE FILLED] {sig.symbol} {sig.action} filled at {fill_price:.6f} "
                             f"(Trigger: {sig.entry_trigger_price}, Slip: {entry_res.slippage_pct*10000:.1f}bps via {entry_res.fill_source} | "

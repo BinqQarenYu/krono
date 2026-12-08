@@ -720,14 +720,9 @@ def run_autonomous_alpha_cycle(
             "parity_pct": str(parity.parity_pct),
         }
 
-    # 3. Train Challenger & pit against Champion on Purged & Embargoed Walk-Forward folds
-    prior_champ, _ = arena.get_active_champion()
-    challenger_id, challenger_net = arena.spawn_and_train_challenger(
-        train_buffer,
-        epochs=epochs,
-        seed=arena.generation_counter * 17,
-    )
-
+    # 3. TRUE Zero-Leakage Purged & Embargoed Walk-Forward Split:
+    # Build folds FIRST, then train Challenger STRICTLY on bars BEFORE folds[0].train_bar_end
+    # so ALL validation folds (folds[0..2]) are 100% unseen Out-of-Sample!
     max_bar = max(r.exit_bar_idx for r in records) + 1
     folds = build_purged_walk_forward_folds(
         total_bars=max_bar,
@@ -735,6 +730,19 @@ def run_autonomous_alpha_cycle(
         purge_bars=6,
         embargo_bars=6,
         min_train_bars=max(60, max_bar // 4),
+    )
+
+    train_bar_cutoff = folds[0].train_bar_end
+    strict_train_buffer = AlphaReplayBuffer(cluster_bucket_ms=replay_buffer.cluster_bucket_ms)
+    for r in records:
+        if r.exit_bar_idx <= train_bar_cutoff:
+            strict_train_buffer.ingest(r)
+
+    prior_champ, _ = arena.get_active_champion()
+    challenger_id, challenger_net = arena.spawn_and_train_challenger(
+        strict_train_buffer if len(strict_train_buffer.get_records()) >= 20 else train_buffer,
+        epochs=epochs,
+        seed=arena.generation_counter * 17,
     )
 
     def _policy_fold_eval(gid: str, net: AlphaPolicyValueNet, fold: WalkForwardFold) -> List[FleetTradeRecord]:

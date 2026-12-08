@@ -18,10 +18,15 @@
   $$\text{NetCalmar}(g) = \frac{\prod_i (1 + r_i) - 1}{\max(\text{MaxDD}_{\text{comp}}(g),\ 0.01)}$$
 - **Pass/Fail Survival Walls:** `N ∈ [15, 120]` trades/fold, `MaxDD <= 10%`, `1.5x` stressed-friction expectancy `> 0`, `QuantFlawAuditor == CLEAN`, sign-safe `>10%` beat across `>=2` consecutive purged folds, paired `t >= 1.50`.
 - **Anti-ELO-Farming Zero-Sum ELO:** Valid matches are strictly zero-sum; disqualified Challengers lose ELO (`S=0`) without inflating Champion ELO.
-- **3-Stage Graduation Path:**
-  1. **Stage 1 (`STAGE_1_FILTER_SIZER`):** Rule-free filter/sizer over the 24/7 non-NEON paper fleet + blocked `GHOST_BLOCKED` setups (`ALPHA Net Return` vs. `Raw Fleet Net Return`).
-  2. **Stage 2 (`STAGE_2_AUTONOMOUS_PAPER`):** Unlocked after `ALPHA > Raw Fleet`, `>= 200` clean episodes, and `Live-vs-Paper Parity >= 85%`.
-  3. **Stage 3 (`STAGE_3_EARNED_AWS_LIVE_READY`):** Unlocked only after `>= 100` fresh OOS trades, `PF >= 1.35x`, `MaxDD <= 8%`, `Parity >= 85%`, and `QuantFlawAuditor` certification (separate `$50` micro-lot AWS lane; never touches NEON).
+- **4-Stage Sovereign Fleet Commander Graduation Path:**
+  1. **Stage 1 (`STAGE_1_FILTER_SIZER` — NOW):** Shadow learner & filter/sizer trained on **10x/12.5x LIVE gold-mine ground truth** + 18D entry-time telemetry from all 4 non-NEON paper bots (`Macro Storm`, `Apex Scalper`, `Stalking Tiger`, `HVN-DOM-Absorption`) + read-only NEON learnings. Zero live capital control.
+  2. **Stage 2 (`STAGE_2_AUTONOMOUS_PAPER`):** Unlocked after `ALPHA > Raw Fleet` on unseen OOS folds, `real_telemetry_ge_50`, `>= 200` clean episodes, and `Live-vs-Paper Parity >= 85%`. ALPHA actively commands the 24/7 PC paper fleet (gating entries, sizing risk, benching bleeders).
+  3. **Stage 3 (`STAGE_3_EARNED_AWS_LIVE_READY`):** Unlocked only after `>= 100` fresh Stage-2 OOS trades, `PF >= 1.35x`, `MaxDD <= 8%`, `Parity >= 85%`, `QuantFlawAuditor == CLEAN`, and explicit user sign-off. Commands a dedicated `$50` micro-lot AWS live lane (non-NEON first; NEON stays air-gapped as the live cash-flow anchor).
+  4. **Stage 4 (`STAGE_4_SOVEREIGN_COMMANDER` — Future Crown):** Unlocked only after ALPHA outperforms NEON on sustained live AWS Net Calmar and receives explicit authorization to command the full fleet.
+- **Training Rigor (`policy_value_net.py`, `alpha_runtime_worker.py`):**
+  - **Counterfactual `HOLD` Learning:** Losing or fee-killed trades train `Policy(a|s)` toward counterfactual `HOLD (0)` while net-profitable trades reinforce the winning entry action; Value head trains via percentage-point Smooth-L1 loss (`val_s * 100` vs `returns * 100`) so Policy and Value gradients stay balanced.
+  - **True Zero-Leakage Purged Walk-Forward:** Challenger weights train strictly on bars `<= folds[0].train_bar_end` (before the purge gap) and are judged exclusively on unseen future OOS folds `folds[0..2]`.
+  - **Brain A vs. Brain B Compute Split:** Brain A (`AlphaPolicyValueNet`, ~6K PyTorch params) trains on PC CPU in `< 0.2s` and executes `< 1ms` inference without touching Ollama; Brain B (`qwen3:4b` via Ollama CPU RAM, `2.9 GB`) runs strictly off the execution hot path for `Ask ALPHA` and periodic loss-cluster tagging.
 
 ---
 
