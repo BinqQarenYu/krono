@@ -86,6 +86,8 @@ class DarwinUniverseRotator:
             return False, "NON_QUOTE_ASSET"
         if sym in self.cfg.excluded_symbols:
             return False, "EXCLUDED_SYMBOL"
+        if self.cfg.enforce_verified_crypto_allowlist and sym not in self.cfg.verified_crypto_allowlist:
+            return False, "UNVERIFIED_OR_NON_CRYPTO_SYMBOL"
         if snapshot.is_synthetic:
             return False, "SYNTHETIC_TICK_REJECTED"
         if snapshot.timestamp_ms <= 0 or (now_ms - snapshot.timestamp_ms) > self.cfg.max_tick_age_ms:

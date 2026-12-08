@@ -56,12 +56,14 @@ from src.quant.alpha.alpha_ai_router import (
     AlphaAIRouter,
     ProviderRateLimitError,
 )
+from src.quant.alpha.experience_recorder import AlphaExperienceRecorder
 
 __all__ = [
     "ACTION_DIM",
     "AIRouterConfig",
     "AlphaAIRouter",
     "AlphaAction",
+    "AlphaExperienceRecorder",
     "AlphaGenerationManifest",
     "AlphaImmutableSafetyWrapper",
     "AlphaMessage",

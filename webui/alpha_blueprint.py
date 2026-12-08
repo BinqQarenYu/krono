@@ -19,6 +19,7 @@ from src.quant.alpha.alpha_runtime_worker import (
     AlphaAutonomousLoop,
     compute_north_star_scoreboard,
 )
+from src.quant.alpha.experience_recorder import AlphaExperienceRecorder
 from src.quant.alpha.realistic_paper_broker import RealisticPaperBroker
 
 
@@ -42,6 +43,10 @@ class AlphaDashboardRuntime:
         self.darwin_daemon = darwin_daemon
         root_data = data_dir or os.path.join(
             os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data"
+        )
+        self.experience_recorder = AlphaExperienceRecorder(
+            ledger_path=os.path.join(root_data, "alpha_experiences.jsonl"),
+            darwin_daemon=darwin_daemon,
         )
         self.worker = AlphaAutonomousLoop(
             arena=self.arena,
@@ -140,6 +145,7 @@ def create_alpha_blueprint(
         champ, _ = rt.arena.get_active_champion()
         parity = rt.broker.compute_parity()
         prov = rt.replay_buffer.provenance_summary()
+        sb = compute_north_star_scoreboard(rt.arena, rt.replay_buffer, rt.broker)
         ctx = {
             "active_champion": champ.generation_id,
             "elo_rating": str(champ.elo_rating),
@@ -154,6 +160,8 @@ def create_alpha_blueprint(
             "paper_trades_1x": prov["counts"].get("REALISTIC_PAPER", 0),
             "quarantined_legacy_trades": prov["quarantined_legacy_count"],
             "episode_clusters": prov["episode_cluster_count"],
+            "data_hygiene": sb.get("data_hygiene", {}),
+            "graduation_stage": sb.get("stage"),
             "self_play_cycles": rt.worker.cycle_count,
             "training_paused": rt.arena.training_paused,
         }

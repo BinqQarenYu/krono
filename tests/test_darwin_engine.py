@@ -827,3 +827,28 @@ def test_darwin_live_book_ticker_batch_ingestion(tmp_path):
     daemon.advance_bar_now()
     assert len(daemon.router.rotator.execution_ring_symbols()) >= 1
     assert os.path.exists(snap_file)
+
+
+def test_darwin_verified_crypto_allowlist_blocks_all_tradfi_and_unknown_tickers(tmp_path):
+    """Anti-GIGO: Unknown or TradFi/ETF perps (KORU, CRCL, SOXS, NEWSTOCK) are hard-rejected by allowlist."""
+    from src.quant.darwin.live_arena_daemon import DarwinLiveArenaDaemon
+
+    daemon = DarwinLiveArenaDaemon(state_path=str(tmp_path / "allowlist.json"), enforcement_mode="ADVISORY")
+    assert daemon.cfg.arena.enforce_verified_crypto_allowlist is True
+    base_ms = 1_796_676_000_000
+    batch = {
+        "BTCUSDT": {"s": "BTCUSDT", "b": "68000.0", "B": "10.0", "a": "68000.1", "A": "10.0", "u": 1},
+        "KORUUSDT": {"s": "KORUUSDT", "b": "50.0", "B": "5000", "a": "50.01", "A": "5000", "u": 2},
+        "CRCLUSDT": {"s": "CRCLUSDT", "b": "80.0", "B": "5000", "a": "80.01", "A": "5000", "u": 3},
+        "SOXSUSDT": {"s": "SOXSUSDT", "b": "20.0", "B": "5000", "a": "20.01", "A": "5000", "u": 4},
+        "NEWSTOCKUSDT": {"s": "NEWSTOCKUSDT", "b": "100.0", "B": "5000", "a": "100.01", "A": "5000", "u": 5},
+    }
+    ing = daemon.ingest_book_ticker_batch(batch, now_ms=base_ms)
+    assert ing == 1
+    assert "BTCUSDT" in daemon.router.rotator.slots
+    for bad in ("KORUUSDT", "CRCLUSDT", "SOXSUSDT", "NEWSTOCKUSDT"):
+        assert bad not in daemon.router.rotator.slots
+    # Live 18D state snapshot works for BTCUSDT and returns None for missing/rejected symbols
+    st = daemon.get_live_state_vector("BTCUSDT")
+    assert st is not None and len(st["state_vector"]) == 18
+    assert daemon.get_live_state_vector("KORUUSDT") is None

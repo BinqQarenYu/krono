@@ -549,3 +549,74 @@ def test_alpha_brain_dashboard_blueprint_endpoints():
     assert r_resume.status_code == 200 and r_resume.get_json()["training_paused"] is False
     r_rb = client.post("/api/alpha/control/rollback", json={})
     assert r_rb.status_code == 200
+
+
+def test_alpha_anti_gigo_experience_recorder_and_pre_l2_quarantine(tmp_path):
+    """Anti-GIGO: Real 18D entry-time capture, zero backfill, verified ghost rewards, and Stage-2 hygiene gate."""
+    from src.quant.darwin.live_arena_daemon import DarwinLiveArenaDaemon
+    from src.quant.alpha.experience_recorder import AlphaExperienceRecorder
+    from src.quant.alpha.alpha_runtime_worker import (
+        compute_north_star_scoreboard,
+        hydrate_fleet_ledgers,
+    )
+
+    daemon = DarwinLiveArenaDaemon(state_path=str(tmp_path / "dw.json"), enforcement_mode="ADVISORY")
+    now_ms = 1_796_680_000_000
+    daemon.ingest_book_ticker_batch(
+        {"ETHUSDT": {"s": "ETHUSDT", "b": "3100.0", "B": "60.0", "a": "3100.1", "A": "40.0", "u": 1}},
+        now_ms=now_ms,
+    )
+
+    ledger = str(tmp_path / "alpha_experiences.jsonl")
+    rec = AlphaExperienceRecorder(ledger_path=ledger, darwin_daemon=daemon)
+
+    # NEON is strictly rejected
+    assert rec.capture_entry_state("n1", "NEON", "ETHUSDT", "LONG", now_ms) is None
+    # Closing without an entry-time snapshot refuses to backfill (zero lookahead!)
+    assert rec.seal_closed_trade(
+        trade_key="untracked", bot_id="HVN_ABSORPTION", symbol="ETHUSDT", side="LONG",
+        provenance=TradeProvenance.REALISTIC_PAPER, strategy_archetype="MEAN_REVERSION",
+        entry_price=Decimal("3100"), exit_price=Decimal("3130"), stop_loss=Decimal("3070"),
+        take_profit=Decimal("3150"), notional_usd=Decimal("100"),
+        expected_slippage_pct=Decimal("0.0005"), realized_slippage_pct=Decimal("0.0005"),
+        fee_pct=Decimal("0.0008"), net_return_pct=Decimal("0.0089"),
+        entry_ts_ms=now_ms, exit_ts_ms=now_ms + 60_000,
+    ) is False
+
+    # Valid entry capture + exit seal persists exact 18D real telemetry record
+    snap = rec.capture_entry_state("hvn_1", "HVN_ABSORPTION", "ETHUSDT", "LONG", now_ms)
+    assert snap is not None and len(snap["state_vector"]) == 18
+    assert rec.seal_closed_trade(
+        trade_key="hvn_1", bot_id="HVN_ABSORPTION", symbol="ETHUSDT", side="LONG",
+        provenance=TradeProvenance.REALISTIC_PAPER, strategy_archetype="MEAN_REVERSION",
+        entry_price=Decimal("3100"), exit_price=Decimal("3130"), stop_loss=Decimal("3070"),
+        take_profit=Decimal("3150"), notional_usd=Decimal("100"),
+        expected_slippage_pct=Decimal("0.0005"), realized_slippage_pct=Decimal("0.0005"),
+        fee_pct=Decimal("0.0008"), net_return_pct=Decimal("0.0089"),
+        entry_ts_ms=now_ms, exit_ts_ms=now_ms + 60_000,
+    ) is True
+
+    # Verified Ghost reward reflects real forward mark price (price dropped -> HOLD avoided loss -> positive reward!)
+    assert rec.record_verified_ghost_outcome(
+        record_id="g1", bot_id="STALKING_TIGER", symbol="ETHUSDT", intended_side="LONG",
+        strategy_archetype="IMPULSE", entry_price=Decimal("3100"), forward_mark_price=Decimal("3038"),
+        fee_and_slip_pct=Decimal("0.0015"), entry_ts_ms=now_ms, eval_ts_ms=now_ms + 300_000,
+        entry_state_vector=snap["state_vector"], regime_cell="CELL_C_TOXIC_CHOP",
+    ) is True
+
+    buf = AlphaReplayBuffer()
+    broker = RealisticPaperBroker()
+    hstats = hydrate_fleet_ledgers(buf, broker, data_dir=str(tmp_path))
+    assert hstats["real_18d"] == 2
+    assert hstats["ghosts"] == 1
+    recs = buf.get_records(include_ghosts=True)
+    assert all(r.has_real_telemetry for r in recs)
+    ghost_r = [r for r in recs if r.provenance == TradeProvenance.GHOST_BLOCKED][0]
+    assert ghost_r.net_return_pct > Decimal("0.0150")  # ~+2.15% avoided loss, NOT a hardcoded +0.0020!
+
+    # Graduation scoreboard enforces real_telemetry_ge_50 hard gate
+    arena = AlphaSelfPlayArena(checkpoint_dir=str(tmp_path / "ckpts"))
+    sb = compute_north_star_scoreboard(arena, buf, broker)
+    assert sb["data_hygiene"]["real_telemetry_count"] == 1
+    assert sb["gates"]["real_telemetry_ge_50"] is False
+    assert sb["stage_number"] == 1

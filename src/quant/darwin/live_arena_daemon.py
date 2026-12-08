@@ -122,6 +122,7 @@ class DarwinLiveArenaDaemon:
         self._first_price: Dict[str, Decimal] = {}
         self._ema_l1_notional: Dict[str, Decimal] = {}
         self._ema_imbalance: Dict[str, Decimal] = {}
+        self._latest_snapshots: Dict[str, MarketMicroSnapshot] = {}
         self._seq_counter: Dict[str, int] = {}
         self._last_macro_tick_sec: float = 0.0
         self._last_bar_advance_sec: float = time.time()
@@ -180,6 +181,78 @@ class DarwinLiveArenaDaemon:
             )
         return dec
 
+    def get_live_state_vector(
+        self,
+        symbol: str,
+        pos_direction: float = 0.0,
+        unrealized_pnl_atr: float = 0.0,
+        bars_held_norm: float = 0.0,
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Snapshots the EXACT live 18D AlphaStateTensor features from real Darwin WS physics
+        at entry decision time `t`. Returns None if the symbol has no fresh live snapshot
+        (strict anti-GIGO: never fabricates proxy constants).
+        """
+        import math
+
+        sym = symbol.upper()
+        with self._lock:
+            snap = self._latest_snapshots.get(sym)
+            pt = self.router._latest_points.get((sym, RegimePlane.MICRO))
+            slot = self.router.rotator.slots.get(sym)
+            btc_tide = self.router.btc_1m_return_pct
+            if snap is None or pt is None or slot is None:
+                return None
+
+            mid = (snap.best_bid + snap.best_ask) / Decimal("2")
+            spread_bps = float(((snap.best_ask - snap.best_bid) / mid) * Decimal("10000")) if mid > ZERO else 0.0
+            tot_d = snap.bid_depth_usd + snap.ask_depth_usd
+            obi = float((snap.bid_depth_usd - snap.ask_depth_usd) / tot_d) if tot_d > ZERO else 0.0
+            cvd_z_tanh = math.tanh(float(snap.cvd_zscore) / 2.5)
+            stoikov_tanh = math.tanh(float(snap.stoikov_skew_bps) / 3.0)
+            atr_ratio_norm = max(0.0, min(1.0, float(snap.atr_pct / max(Decimal("0.0001"), snap.baseline_atr_pct)) / 3.0))
+            jump_ratio = max(0.0, min(1.0, float(pt.jump_ratio)))
+            spread_norm = max(0.0, min(1.0, spread_bps / 25.0))
+            depth_thin = max(0.0, min(1.0, 1.0 - min(1.0, float(tot_d) / 100000.0)))
+            x_t = max(-1.0, min(1.0, float(pt.x_t)))
+            y_t = max(0.0, min(1.0, float(pt.y_t)))
+            cell = slot.current_cell_micro
+            r_drag_norm = max(0.0, min(1.0, float(pt.r_drag)))
+            btc_tanh = math.tanh(float(btc_tide) * 100.0)
+
+            vec = (
+                max(-1.0, min(1.0, obi)),
+                cvd_z_tanh,
+                stoikov_tanh,
+                atr_ratio_norm,
+                jump_ratio,
+                spread_norm,
+                depth_thin,
+                x_t,
+                y_t,
+                1.0 if cell == RegimeCell.CELL_A_TREND else 0.0,
+                1.0 if cell == RegimeCell.CELL_B_RANGE else 0.0,
+                1.0 if cell == RegimeCell.CELL_C_TOXIC_CHOP else 0.0,
+                1.0 if cell == RegimeCell.CELL_D_VOL_IMPULSE else 0.0,
+                max(-1.0, min(1.0, float(pos_direction))),
+                max(-3.0, min(3.0, float(unrealized_pnl_atr))),
+                max(0.0, min(1.0, float(bars_held_norm))),
+                r_drag_norm,
+                btc_tanh,
+            )
+            return {
+                "symbol": sym,
+                "timestamp_ms": snap.timestamp_ms,
+                "cell": cell.value,
+                "stage": slot.stage.value,
+                "x_t": str(pt.x_t),
+                "y_t": str(pt.y_t),
+                "r_drag": str(pt.r_drag),
+                "spread_bps": f"{spread_bps:.4f}",
+                "btc_tide_1m_pct": str(btc_tide),
+                "state_vector": list(vec),
+            }
+
     def ingest_ticker_array(
         self,
         tickers: List[Dict[str, Any]],
@@ -199,6 +272,8 @@ class DarwinLiveArenaDaemon:
             if not sym or not sym.endswith(self.cfg.arena.quote_asset):
                 continue
             if sym in self.cfg.arena.excluded_symbols:
+                continue
+            if self.cfg.arena.enforce_verified_crypto_allowlist and sym not in self.cfg.arena.verified_crypto_allowlist:
                 continue
             qvol = _safe_dec(item.get("q") or item.get("quoteVolume"))
             last_p = _safe_dec(item.get("c") or item.get("lastPrice"))
@@ -287,6 +362,7 @@ class DarwinLiveArenaDaemon:
                     real_bars_micro=len(closes),
                 )
                 if ok:
+                    self._latest_snapshots[sym] = snap
                     ingested += 1
                 if update_macro:
                     self.router.ingest_tick(
@@ -331,6 +407,8 @@ class DarwinLiveArenaDaemon:
             if not sym or not sym.endswith(self.cfg.arena.quote_asset):
                 continue
             if sym in self.cfg.arena.excluded_symbols:
+                continue
+            if self.cfg.arena.enforce_verified_crypto_allowlist and sym not in self.cfg.arena.verified_crypto_allowlist:
                 continue
             bid_p = _safe_dec(item.get("b"))
             bid_q = _safe_dec(item.get("B"))
@@ -443,6 +521,7 @@ class DarwinLiveArenaDaemon:
                     real_bars_micro=len(closes),
                 )
                 if ok:
+                    self._latest_snapshots[sym] = snap
                     ingested += 1
                 if update_macro:
                     self.router.ingest_tick(

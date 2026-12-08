@@ -175,6 +175,7 @@ class FleetTradeRecord:
     base_weight: Decimal = Decimal("0")
     effective_weight: Decimal = Decimal("0")
     episode_cluster_id: Optional[str] = None
+    has_real_telemetry: bool = True
 
     def __post_init__(self) -> None:
         if self.exit_bar_idx < self.entry_bar_idx:

@@ -15,7 +15,7 @@ Instead of adding a redundant standalone bot, **Darwin Core** (`src/quant/darwin
 | **Lesson #19** *(Stoikov ask-wall traps)* | `x_t` fuses Stoikov micro-price skew + CVD Z-score + drift, damping directional scores into opposing walls. |
 | **Lesson #23** *(AWS RAM/CPU protection)* | MAP-Elites Purged Walk-Forward evolution is strictly **PC-only** (raises `RuntimeError` if `KRONOS_INSTANCE_TAG == "AWS"`). |
 | **Lesson #27 & #29** *(Binance 418 rate-limit & BTC tide)* | `BinanceStreamGuard` monitors `X-MBX-USED-WEIGHT-1M` (`YELLOW >= 50%`, `RED >= 75%`), batches WS `UNSUBSCRIBE` before `SUBSCRIBE` (`<= 5` swaps / `300s`), and enforces the sovereign BTC 1m Macro Tide Gate. |
-| **Lesson #28, #55 & #56** *(Outliers, warmup & TradFi scope)* | Rejects `|24h Chg| > 35%`, synthetic feeds, and sequence gaps; enforces `WARMING_UP` locks (`>= 55` Micro / `>= 120` Macro real bars); scopes Phase 1 strictly to Binance USD-M Crypto Perps. |
+| **Lesson #28, #55 & #56** *(Outliers, warmup & TradFi scope)* | Rejects `|24h Chg| > 35%`, synthetic feeds, and sequence gaps; enforces `WARMING_UP` locks (`>= 55` Micro / `>= 120` Macro real bars); enforces a **strict Verified Native Crypto-Only Allowlist** (`enforce_verified_crypto_allowlist: true` in `config/darwin_spec.json`) so Binance TradFi stocks/ETFs/indices (`KORU`, `CRCL`, `SOXL/SOXS`, `NVDL`, `XAU`, `BZ`, etc.) can never leak into crypto natural selection. |
 
 ---
 

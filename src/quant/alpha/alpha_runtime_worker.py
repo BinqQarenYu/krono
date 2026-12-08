@@ -51,6 +51,11 @@ logger = logging.getLogger("kronos.alpha.worker")
 
 ZERO = Decimal("0")
 Q4 = Decimal("0.0001")
+# Exact UTC cutover when Kronos pessimistic L2 paper broker + 24/7 realistic paper fleet launched.
+# Pre-cutover historical PAPER rows lack L2 slippage realism and are quarantined as LEGACY_PAPER (0x).
+REALISTIC_PAPER_CUTOVER_MS = int(
+    datetime.datetime(2026, 12, 7, 18, 0, 0, tzinfo=datetime.timezone.utc).timestamp() * 1000
+)
 
 MAJOR_BASKET = frozenset({"BTCUSDT", "ETHUSDT", "BNBUSDT"})
 L1_BASKET = frozenset({"SOLUSDT", "AVAXUSDT", "ADAUSDT", "SUIUSDT", "XRPUSDT", "LINKUSDT"})
@@ -98,8 +103,11 @@ def _state_from_metrics(
     cell: RegimeCell,
     cvd_z: float,
     confidence: float,
-    net_ret_hint: float = 0.0,
 ) -> Tuple[float, ...]:
+    """
+    Reconstructs a strictly causal (zero-leakage) legacy state vector for pre-telemetry SQLite rows.
+    Always tagged `has_real_telemetry=False` so ALPHA never graduates on proxy features.
+    """
     side_sign = 1.0 if side.upper() in ("BUY", "LONG") else -1.0
     cvd_norm = math.tanh(cvd_z / 2.5)
     conf_centered = max(-1.0, min(1.0, (confidence - 0.5) * 2.0)) * side_sign
@@ -124,7 +132,7 @@ def _state_from_metrics(
         unrealized_pnl_atr=0.0,
         bars_held_norm=0.0,
         r_drag_norm=0.15 if tier == "TIER1_MAJOR" else 0.24,
-        btc_tide_1m_tanh=max(-1.0, min(1.0, net_ret_hint * 10.0)),
+        btc_tide_1m_tanh=0.0,
     )
     return st.to_vector()
 
@@ -138,10 +146,84 @@ def hydrate_fleet_ledgers(
     Read-only hydration of real historical Kronos fleet trades into ALPHA's Replay Buffer
     and Paper-vs-Live Parity tracker.
     """
-    stats = {"tiger": 0, "macro": 0, "scalper": 0, "ghosts": 0, "quarantined": 0, "errors": 0}
+    stats = {
+        "real_18d": 0,
+        "tiger": 0,
+        "macro": 0,
+        "scalper": 0,
+        "ghosts": 0,
+        "unverified_ghosts_skipped": 0,
+        "quarantined": 0,
+        "errors": 0,
+    }
     raw_items: List[Tuple[int, FleetTradeRecord]] = []
 
-    # 1. Stalking Tiger trades & Ghost-Blocked quarantines (data/tiger_trades.db)
+    # 0. Clean 18D Entry-Time Real-Telemetry Experiences (data/alpha_experiences.jsonl)
+    exp_jsonl = os.path.join(data_dir, "alpha_experiences.jsonl")
+    if os.path.exists(exp_jsonl):
+        try:
+            with open(exp_jsonl, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    row = json.loads(line)
+                    bot_u = str(row.get("bot_id") or "").upper()
+                    if bot_u == "NEON":
+                        continue
+                    sym_u = str(row.get("symbol") or "").upper()
+                    vec = tuple(float(v) for v in (row.get("state_vector") or []))
+                    if len(vec) != 18 or not all(math.isfinite(v) for v in vec):
+                        continue
+                    entry_ms = int(row.get("entry_ts_ms", 0))
+                    exit_ms = int(row.get("exit_ts_ms", 0))
+                    if entry_ms <= 0 or exit_ms < entry_ms:
+                        continue
+                    prov = TradeProvenance(str(row.get("provenance", "REALISTIC_PAPER")))
+                    side_u = "BUY" if str(row.get("side", "BUY")).upper() in ("BUY", "LONG") else "SELL"
+                    act_raw = str(row.get("action_taken") or "").upper()
+                    if act_raw == "HOLD":
+                        action = AlphaAction.HOLD
+                    else:
+                        action = AlphaAction.ENTER_LONG if side_u == "BUY" else AlphaAction.ENTER_SHORT
+                    basket, tier = _classify_basket_and_tier(sym_u)
+                    cell = RegimeCell(str(row.get("regime_cell", RegimeCell.CELL_A_TREND.value)))
+                    rec = FleetTradeRecord(
+                        record_id=str(row["record_id"]),
+                        bot_id=bot_u or "FLEET",
+                        symbol=sym_u,
+                        basket=basket,
+                        provenance=prov,
+                        strategy_archetype=str(row.get("strategy_archetype", "TREND")).upper(),
+                        regime_cell=cell,
+                        liquidity_tier=tier,
+                        entry_bar_idx=0,
+                        exit_bar_idx=1,
+                        entry_ts_ms=entry_ms,
+                        exit_ts_ms=exit_ms,
+                        side=side_u,
+                        action_taken=action,
+                        entry_price=_dec(row.get("entry_price"), "1"),
+                        exit_price=_dec(row.get("exit_price"), "1"),
+                        stop_loss=_dec(row.get("stop_loss"), "0.985"),
+                        take_profit=_dec(row.get("take_profit"), "1.025"),
+                        notional_usd=max(_dec(row.get("notional_usd"), "50"), Decimal("5")),
+                        expected_slippage_pct=_dec(row.get("expected_slippage_pct"), "0.0008"),
+                        realized_slippage_pct=_dec(row.get("realized_slippage_pct"), "0.0008"),
+                        fee_pct=_dec(row.get("fee_pct"), "0.0010"),
+                        net_return_pct=max(Decimal("-0.10"), min(Decimal("0.10"), _dec(row.get("net_return_pct"), "0"))).quantize(Q4),
+                        state_vector=vec,
+                        has_real_telemetry=True,
+                    )
+                    raw_items.append((entry_ms, rec))
+                    if prov == TradeProvenance.GHOST_BLOCKED:
+                        stats["ghosts"] += 1
+                    stats["real_18d"] += 1
+        except Exception as exc:
+            logger.warning("Alpha 18D experiences JSONL hydration error: %s", exc)
+            stats["errors"] += 1
+
+    # 1. Stalking Tiger trades (data/tiger_trades.db)
     tiger_db = os.path.join(data_dir, "tiger_trades.db")
     if os.path.exists(tiger_db):
         try:
@@ -151,45 +233,11 @@ def hydrate_fleet_ledgers(
                 "net_pnl_pct, cvd_zscore, is_slow_regime, created_at_utc, closed_at_utc, execution_mode "
                 "FROM tiger_trades ORDER BY created_at_utc ASC"
             ).fetchall()
-            q_rows = conn.execute(
-                "SELECT symbol, quarantined_at_utc, reason, strike_count FROM tiger_quarantines"
-            ).fetchall()
+            q_count = conn.execute("SELECT COUNT(*) FROM tiger_quarantines").fetchone()[0]
             conn.close()
-            for q_idx, qr in enumerate(q_rows):
-                q_sym, q_ts, _q_reason, strikes = qr
-                sym_u = str(q_sym or "UNKNOWN").upper()
-                q_ms = _parse_ts_ms(q_ts, 1_700_050_000_000 + q_idx * 60_000)
-                basket, tier = _classify_basket_and_tier(sym_u)
-                vec = _state_from_metrics(sym_u, q_ms, "BUY", tier, RegimeCell.CELL_C_TOXIC_CHOP, -1.8, 0.35)
-                ghost = FleetTradeRecord(
-                    record_id=f"GHOST_Q_{sym_u}_{q_idx}",
-                    bot_id="STALKING_TIGER",
-                    symbol=sym_u,
-                    basket=basket,
-                    provenance=TradeProvenance.GHOST_BLOCKED,
-                    strategy_archetype="IMPULSE",
-                    regime_cell=RegimeCell.CELL_C_TOXIC_CHOP,
-                    liquidity_tier=tier,
-                    entry_bar_idx=0,
-                    exit_bar_idx=1,
-                    entry_ts_ms=q_ms,
-                    exit_ts_ms=q_ms + 60_000,
-                    side="BUY",
-                    action_taken=AlphaAction.HOLD,
-                    entry_price=Decimal("100.00"),
-                    exit_price=Decimal("100.00"),
-                    stop_loss=Decimal("98.50"),
-                    take_profit=Decimal("102.50"),
-                    notional_usd=Decimal("50.00"),
-                    expected_slippage_pct=Decimal("0.0010"),
-                    realized_slippage_pct=Decimal("0.0010"),
-                    fee_pct=Decimal("0.0010"),
-                    # Positive HOLD reward: staying flat in quarantined toxic chop avoided fee/loss bleed
-                    net_return_pct=Decimal("0.0020"),
-                    state_vector=vec,
-                )
-                raw_items.append((q_ms, ghost))
-                stats["ghosts"] += 1
+            # Anti-GIGO: NEVER assign fabricated hardcoded rewards (+0.0020) to unverified quarantine blocks.
+            # Counterfactual GHOST_BLOCKED rewards must come from verified forward mark prices in alpha_experiences.jsonl.
+            stats["unverified_ghosts_skipped"] += int(q_count or 0)
             for idx, r in enumerate(rows):
                 tid, sym, side, ep, xp, notl, ret_f, cvd_z, is_slow, c_at, x_at, mode = r
                 sym_u = str(sym or "UNKNOWN").upper()
@@ -202,7 +250,14 @@ def hydrate_fleet_ledgers(
                 exit_ms = max(entry_ms, _parse_ts_ms(x_at, entry_ms + 300_000))
                 basket, tier = _classify_basket_and_tier(sym_u)
                 cell = RegimeCell.CELL_A_TREND if is_slow else RegimeCell.CELL_D_VOL_IMPULSE
-                prov = TradeProvenance.LIVE if str(mode or "").upper() == "LIVE" else TradeProvenance.REALISTIC_PAPER
+                is_live = str(mode or "").upper() == "LIVE"
+                # Anti-GIGO: Quarantine pre-L2-cutover PAPER rows as LEGACY_PAPER (0x)
+                if is_live:
+                    prov = TradeProvenance.LIVE
+                elif entry_ms >= REALISTIC_PAPER_CUTOVER_MS:
+                    prov = TradeProvenance.REALISTIC_PAPER
+                else:
+                    prov = TradeProvenance.LEGACY_PAPER
                 sl = (entry_p * (Decimal("0.985") if side_u == "BUY" else Decimal("1.015"))).quantize(Decimal("0.000001"))
                 tp = (entry_p * (Decimal("1.025") if side_u == "BUY" else Decimal("0.975"))).quantize(Decimal("0.000001"))
                 vec = _state_from_metrics(sym_u, entry_ms, side_u, tier, cell, float(_dec(cvd_z, "0")), 0.65)
@@ -231,9 +286,13 @@ def hydrate_fleet_ledgers(
                     fee_pct=Decimal("0.0010"),
                     net_return_pct=net_ret,
                     state_vector=vec,
+                    has_real_telemetry=False,
                 )
                 raw_items.append((entry_ms, rec))
-                stats["tiger"] += 1
+                if prov == TradeProvenance.LEGACY_PAPER:
+                    stats["quarantined"] += 1
+                else:
+                    stats["tiger"] += 1
         except Exception as exc:
             logger.warning("Tiger ledger hydration error: %s", exc)
             stats["errors"] += 1
@@ -250,7 +309,7 @@ def hydrate_fleet_ledgers(
             for idx, r in enumerate(out_rows):
                 tid, sym, side, conf, pnl_usd, c_at, mode = r
                 sym_u = str(sym or "BTCUSDT").upper()
-                if sym_u in ("NVDAUSDT", "TQQQUSDT"):
+                if sym_u in ("NVDAUSDT", "TQQQUSDT", "SOXLUSDT", "SOXSUSDT", "KORUUSDT", "CRCLUSDT"):
                     continue  # Keep NEON TradFi isolated
                 side_u = "BUY" if str(side or "BUY").upper() in ("BUY", "LONG") else "SELL"
                 pnl_d = _dec(pnl_usd, "0")
@@ -265,7 +324,14 @@ def hydrate_fleet_ledgers(
                 tp = Decimal("104.00") if side_u == "BUY" else Decimal("96.00")
                 entry_ms = _parse_ts_ms(c_at, 1_700_100_000_000 + idx * 60_000)
                 basket, tier = _classify_basket_and_tier(sym_u)
-                prov = TradeProvenance.LIVE if str(mode or "").upper() == "LIVE" else TradeProvenance.REALISTIC_PAPER
+                is_live = str(mode or "").upper() == "LIVE"
+                # Anti-GIGO: Quarantine pre-L2-cutover PAPER rows as LEGACY_PAPER (0x)
+                if is_live:
+                    prov = TradeProvenance.LIVE
+                elif entry_ms >= REALISTIC_PAPER_CUTOVER_MS:
+                    prov = TradeProvenance.REALISTIC_PAPER
+                else:
+                    prov = TradeProvenance.LEGACY_PAPER
                 vec = _state_from_metrics(sym_u, entry_ms, side_u, tier, RegimeCell.CELL_A_TREND, 1.2 if side_u == "BUY" else -1.2, float(_dec(conf, "0.65")))
                 rec = FleetTradeRecord(
                     record_id=f"MACRO_{tid}_{idx}",
@@ -292,9 +358,13 @@ def hydrate_fleet_ledgers(
                     fee_pct=Decimal("0.0010"),
                     net_return_pct=net_ret,
                     state_vector=vec,
+                    has_real_telemetry=False,
                 )
                 raw_items.append((entry_ms, rec))
-                stats["macro"] += 1
+                if prov == TradeProvenance.LEGACY_PAPER:
+                    stats["quarantined"] += 1
+                else:
+                    stats["macro"] += 1
 
             sc_rows = conn.execute(
                 "SELECT trade_id, symbol, direction, entry_timestamp, exit_timestamp, entry_price, "
@@ -309,11 +379,12 @@ def hydrate_fleet_ledgers(
                 exit_p = max(_dec(xp, "100"), Decimal("0.0001"))
                 # scalper_forensics stores percentage (e.g. 1.12 -> 0.0112)
                 net_ret = max(Decimal("-0.10"), min(Decimal("0.10"), _dec(ret_pct, "0") / Decimal("100"))).quantize(Q4)
-                # Quarantine obvious synthetic test fixtures (e.g. ETHUSDT @ exactly 150.00)
-                is_legacy_fixture = (entry_p == Decimal("150.00") and sym_u in ("ETHUSDT", "BTCUSDT"))
-                prov = TradeProvenance.LEGACY_PAPER if is_legacy_fixture else TradeProvenance.REALISTIC_PAPER
                 entry_ms = _parse_ts_ms(e_ts, 1_700_200_000_000 + idx * 60_000)
                 exit_ms = max(entry_ms, _parse_ts_ms(x_ts, entry_ms + 300_000))
+                # Quarantine synthetic fixtures (ETH/BTC @ 150.00) AND pre-L2-cutover paper rows
+                is_legacy_fixture = (entry_p == Decimal("150.00") and sym_u in ("ETHUSDT", "BTCUSDT"))
+                is_pre_cutover = entry_ms < REALISTIC_PAPER_CUTOVER_MS
+                prov = TradeProvenance.LEGACY_PAPER if (is_legacy_fixture or is_pre_cutover) else TradeProvenance.REALISTIC_PAPER
                 basket, tier = _classify_basket_and_tier(sym_u)
                 sl = (entry_p * (Decimal("0.99") if side_u == "BUY" else Decimal("1.01"))).quantize(Decimal("0.0001"))
                 tp = (entry_p * (Decimal("1.02") if side_u == "BUY" else Decimal("0.98"))).quantize(Decimal("0.0001"))
@@ -344,6 +415,7 @@ def hydrate_fleet_ledgers(
                     fee_pct=Decimal("0.0010"),
                     net_return_pct=net_ret,
                     state_vector=vec,
+                    has_real_telemetry=False,
                 )
                 raw_items.append((entry_ms, rec))
                 if prov == TradeProvenance.LEGACY_PAPER:
@@ -399,11 +471,27 @@ def run_autonomous_alpha_cycle(
             ai_router.emit_parity_drift_alert(parity)
             parity_alerted = True
 
-    records = replay_buffer.get_records()
+    all_records = replay_buffer.get_records()
+    real_records = [r for r in all_records if r.has_real_telemetry]
+    # Anti-GIGO Automatic Cutover: once >= 60 genuine entry-time 18D telemetry records exist,
+    # drop legacy proxy-feature rows completely so ALPHA trains ONLY on real market board states.
+    if len(real_records) >= 60:
+        records = real_records
+        train_buffer = AlphaReplayBuffer(cluster_bucket_ms=replay_buffer.cluster_bucket_ms)
+        for r in real_records:
+            train_buffer.ingest(r)
+        training_mode = "PURE_REAL_18D"
+    else:
+        records = all_records
+        train_buffer = replay_buffer
+        training_mode = "COLD_START_LIVE_BOOTSTRAP"
+
     if len(records) < 80:
         return {
             "ran": False,
             "reason": f"INSUFFICIENT_REPLAY_RECORDS({len(records)}<80)",
+            "training_mode": training_mode,
+            "real_telemetry_count": len(real_records),
             "clusters_tagged": tagged,
             "parity_pct": str(parity.parity_pct),
         }
@@ -411,7 +499,7 @@ def run_autonomous_alpha_cycle(
     # 3. Train Challenger & pit against Champion on Purged & Embargoed Walk-Forward folds
     prior_champ, _ = arena.get_active_champion()
     challenger_id, challenger_net = arena.spawn_and_train_challenger(
-        replay_buffer,
+        train_buffer,
         epochs=epochs,
         seed=arena.generation_counter * 17,
     )
@@ -572,7 +660,10 @@ def compute_north_star_scoreboard(
     pf = Decimal(str(round(gross_win / gross_loss, 2))) if gross_loss > 0 else Decimal("0.00")
     dd_pct = Decimal(str(round(alpha_max_dd * 100.0, 2)))
 
-    # 3-Stage Graduation Gate Checks
+    # 3-Stage Graduation Gate Checks (strict Anti-GIGO: NEVER graduate on legacy proxy features)
+    real_telemetry_count = sum(1 for r in records if r.has_real_telemetry)
+    legacy_proxy_count = len(records) - real_telemetry_count
+    real_telemetry_ok = real_telemetry_count >= 50
     parity_ok = parity.parity_pct >= Decimal("85.00")
     dd_ok = dd_pct <= Decimal("8.00")
     pf_ok = pf >= Decimal("1.35")
@@ -580,10 +671,18 @@ def compute_north_star_scoreboard(
     sample_stage3_ok = taken_count >= 100
     alpha_beats_fleet = alpha_ret_pct > raw_ret_pct and alpha_ret_pct > ZERO
 
-    if alpha_beats_fleet and parity_ok and dd_ok and pf_ok and sample_stage3_ok and champ_manifest.auditor_certified:
+    if (
+        alpha_beats_fleet
+        and parity_ok
+        and real_telemetry_ok
+        and dd_ok
+        and pf_ok
+        and sample_stage3_ok
+        and champ_manifest.auditor_certified
+    ):
         stage = "STAGE_3_EARNED_AWS_LIVE_READY"
         stage_num = 3
-    elif alpha_beats_fleet and parity_ok and sample_stage2_ok:
+    elif alpha_beats_fleet and parity_ok and real_telemetry_ok and sample_stage2_ok:
         stage = "STAGE_2_AUTONOMOUS_PAPER"
         stage_num = 2
     else:
@@ -602,8 +701,15 @@ def compute_north_star_scoreboard(
         "alpha_skipped_holds": skipped_count,
         "alpha_profit_factor": str(pf),
         "alpha_max_drawdown_pct": str(dd_pct),
+        "data_hygiene": {
+            "real_telemetry_count": real_telemetry_count,
+            "legacy_proxy_count": legacy_proxy_count,
+            "training_mode": "PURE_REAL_18D" if real_telemetry_count >= 60 else "COLD_START_LIVE_BOOTSTRAP",
+            "pre_l2_paper_quarantined": replay_buffer.provenance_summary().get("quarantined_legacy_count", 0),
+        },
         "gates": {
             "parity_ge_85": parity_ok,
+            "real_telemetry_ge_50": real_telemetry_ok,
             "max_dd_le_8": dd_ok,
             "pf_ge_1_35": pf_ok,
             "alpha_beats_fleet": alpha_beats_fleet,

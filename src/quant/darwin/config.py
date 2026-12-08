@@ -38,6 +38,8 @@ class ArenaConfig:
     swap_hysteresis_delta: Decimal = Decimal("0.12")
     quote_asset: str = "USDT"
     excluded_symbols: FrozenSet[str] = DEFAULT_EXCLUDED_SYMBOLS
+    enforce_verified_crypto_allowlist: bool = False
+    verified_crypto_allowlist: FrozenSet[str] = field(default_factory=frozenset)
 
     def __post_init__(self) -> None:
         if self.execution_ring_size <= 0 or self.execution_ring_size > self.observation_pool_size:
@@ -151,6 +153,10 @@ def load_darwin_config(spec_path: Optional[str] = None) -> DarwinMasterConfig:
 
     excluded_syms = frozenset(scope.get("excluded_symbols", list(DEFAULT_EXCLUDED_SYMBOLS)))
     excluded_bots = frozenset(scope.get("excluded_bots", ["NEON"]))
+    verified_crypto = frozenset(
+        str(sym).upper() for sym in scope.get("verified_crypto_allowlist", []) if str(sym).strip()
+    )
+    enforce_allowlist = bool(scope.get("enforce_verified_crypto_allowlist", False)) and len(verified_crypto) > 0
 
     arena_cfg = ArenaConfig(
         observation_pool_size=int(a.get("observation_pool_size", 50)),
@@ -168,6 +174,8 @@ def load_darwin_config(spec_path: Optional[str] = None) -> DarwinMasterConfig:
         swap_hysteresis_delta=Decimal(str(a.get("swap_hysteresis_delta", "0.12"))),
         quote_asset=str(scope.get("quote_asset", "USDT")),
         excluded_symbols=excluded_syms,
+        enforce_verified_crypto_allowlist=enforce_allowlist,
+        verified_crypto_allowlist=verified_crypto,
     )
 
     regime_cfg = RegimeConfig(
