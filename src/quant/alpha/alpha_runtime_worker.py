@@ -36,6 +36,7 @@ from src.quant.alpha.alpha_arena import AlphaSelfPlayArena, ArenaMatchResult
 from src.quant.alpha.alpha_replay_buffer import AlphaReplayBuffer
 from src.quant.alpha.policy_value_net import AlphaPolicyValueNet
 from src.quant.alpha.realistic_paper_broker import RealisticPaperBroker
+from src.quant.alpha.self_play_gym import AlphaZeroSelfPlayGym
 from src.quant.alpha.schemas import (
     AlphaAction,
     AlphaMessage,
@@ -667,6 +668,7 @@ def run_autonomous_alpha_cycle(
     broker: RealisticPaperBroker,
     ai_router: AlphaAIRouter,
     epochs: int = 6,
+    data_dir: str = "data",
 ) -> Dict[str, Any]:
     """
     Executes one complete PC-only ALPHA Brain cycle:
@@ -738,12 +740,47 @@ def run_autonomous_alpha_cycle(
         if r.exit_bar_idx <= train_bar_cutoff:
             strict_train_buffer.ingest(r)
 
-    prior_champ, _ = arena.get_active_champion()
+    prior_champ, prior_champ_net = arena.get_active_champion()
     challenger_id, challenger_net = arena.spawn_and_train_challenger(
         strict_train_buffer if len(strict_train_buffer.get_records()) >= 20 else train_buffer,
         epochs=epochs,
         seed=arena.generation_counter * 17,
     )
+
+    # 3b. True AlphaZero Multi-Bar Self-Play Gym on REAL Binance crypto CSVs (strictly train segment -> unseen OOS)
+    gym_telemetry: Dict[str, Any] = {"available": False}
+    try:
+        gym = AlphaZeroSelfPlayGym(data_dir=data_dir)
+        if gym.datasets:
+            sp_samples = gym.generate_self_play_samples(challenger_net)
+            sp_loss = gym.train_net_on_self_play(
+                challenger_net,
+                sp_samples,
+                epochs=max(4, epochs),
+                lr=1.5e-3,
+                seed=arena.generation_counter * 31,
+            )
+            # Re-anchor Sovereign LIVE Gold-Mine ground truth (10x/12.5x) after multi-bar exploration
+            challenger_net.train_on_records(
+                (strict_train_buffer if len(strict_train_buffer.get_records()) >= 20 else train_buffer).get_records(),
+                epochs=max(3, epochs // 2),
+                lr=1e-3,
+                seed=arena.generation_counter * 37,
+            )
+            champ_oos = gym.evaluate_policy_oos(prior_champ_net)
+            chall_oos = gym.evaluate_policy_oos(challenger_net)
+            chall_oos_stress = gym.evaluate_policy_oos(challenger_net, stress_multiplier=Decimal("1.5"))
+            gym_telemetry = {
+                "available": True,
+                "symbols": sorted(gym.datasets.keys()),
+                "self_play_samples": len(sp_samples),
+                "self_play_loss": sp_loss,
+                "champion_oos": champ_oos.to_dict(),
+                "challenger_oos": chall_oos.to_dict(),
+                "challenger_oos_stressed_1_5x": chall_oos_stress.to_dict(),
+            }
+    except Exception as gym_err:
+        logger.debug("AlphaZero Self-Play Gym notice: %s", gym_err)
 
     def _policy_fold_eval(gid: str, net: AlphaPolicyValueNet, fold: WalkForwardFold) -> List[FleetTradeRecord]:
         in_fold = [
@@ -827,6 +864,7 @@ def run_autonomous_alpha_cycle(
         "champion_elo": str(match.champion_new_elo),
         "clusters_tagged": tagged,
         "parity_alerted": parity_alerted,
+        "self_play_gym": gym_telemetry,
     }
 
 
@@ -1099,7 +1137,12 @@ class AlphaAutonomousLoop:
         with self._cycle_lock:
             self.hydrate_now()
             res = run_autonomous_alpha_cycle(
-                self.arena, self.replay_buffer, self.broker, self.ai_router, epochs=epochs
+                self.arena,
+                self.replay_buffer,
+                self.broker,
+                self.ai_router,
+                epochs=epochs,
+                data_dir=self.data_dir,
             )
             self.last_cycle_result = res
             if res.get("ran"):

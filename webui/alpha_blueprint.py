@@ -156,33 +156,43 @@ def create_alpha_blueprint(
         parity = rt.broker.compute_parity()
         prov = rt.replay_buffer.provenance_summary()
         sb = compute_north_star_scoreboard(rt.arena, rt.replay_buffer, rt.broker)
-        ctx = {
+        gm = compute_live_gold_mine_forensics(rt.replay_buffer)
+        ctx: Dict[str, Any] = {
             "active_champion": champ.generation_id,
             "elo_rating": str(champ.elo_rating),
             "peak_elo": str(rt.arena.peak_elo),
-            "oos_expectancy_pct": str(champ.oos_expectancy_pct),
-            "oos_sortino": str(champ.oos_sortino),
-            "policy_entropy": str(champ.policy_entropy),
-            "parity_pct": str(parity.parity_pct),
-            "parity_drift_flagged": parity.drift_flagged,
-            "trainable_fleet_records": prov["total_trainable"],
-            "live_trades_10x_gold_mine": prov["counts"].get("LIVE", 0),
-            "paper_trades_1x": prov["counts"].get("REALISTIC_PAPER", 0),
-            "quarantined_legacy_trades": prov["quarantined_legacy_count"],
-            "episode_clusters": prov["episode_cluster_count"],
-            "live_gold_mine_residuals": compute_live_gold_mine_forensics(rt.replay_buffer),
-            "data_hygiene": sb.get("data_hygiene", {}),
-            "fleet_learnings": compact_knowledge_for_prompt(load_fleet_knowledge_digest(rt.data_dir)),
             "graduation_stage": sb.get("stage"),
-            "self_play_cycles": rt.worker.cycle_count,
-            "training_paused": rt.arena.training_paused,
+            "parity_pct": str(parity.parity_pct),
+            "live_10x": prov["counts"].get("LIVE", 0),
+            "paper_1x": prov["counts"].get("REALISTIC_PAPER", 0),
+            "quarantined": prov["quarantined_legacy_count"],
+            "real_18d": sb.get("data_hygiene", {}).get("real_telemetry_count", 0),
+            "cycles": rt.worker.cycle_count,
         }
         if rt.darwin_daemon is not None:
             dw = rt.darwin_daemon.build_dashboard_payload()
             ctx["darwin_mode"] = dw["enforcement_mode"]
-            ctx["darwin_ring_symbols"] = dw["funnel"]["execution_ring_symbols"][:8]
+            ctx["darwin_ring"] = dw["funnel"]["execution_ring_symbols"][:6]
             ctx["darwin_cells"] = dw["funnel"]["cell_counts"]
             ctx["darwin_btc_tide_1m"] = dw["btc_tide_1m_pct"]
+        if gm.get("available"):
+            ctx["live_gold_mine"] = {
+                "n": gm["live_trades_count"],
+                "wr": gm["live_win_rate_pct"],
+                "pf": gm["live_profit_factor"],
+                "net_pct": gm["live_compounded_net_return_pct"],
+                "fee_killed": gm["fee_killed_wins_count"],
+                "top_win": [r["symbol"] for r in gm.get("top_live_winners", [])[:3]],
+                "top_bleed": [r["symbol"] for r in gm.get("top_live_bleeders", [])[:3]],
+            }
+        sp_gym = rt.worker.last_cycle_result.get("self_play_gym") or {}
+        if sp_gym.get("available"):
+            ctx["gym_oos"] = {
+                "chall_net": sp_gym.get("challenger_oos", {}).get("net_return_pct"),
+                "chall_pf": sp_gym.get("challenger_oos", {}).get("profit_factor"),
+                "trades": sp_gym.get("challenger_oos", {}).get("trades_executed"),
+            }
+        ctx["fleet"] = compact_knowledge_for_prompt(load_fleet_knowledge_digest(rt.data_dir))
         reply = rt.ai_router.ask_alpha(question, ctx, prefer_gemini=prefer_gemini)
         return jsonify({"message": reply.to_dict(), "provider_health": rt.ai_router.get_provider_health()})
 

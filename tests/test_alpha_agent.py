@@ -749,3 +749,48 @@ def test_policy_value_net_learns_counterfactual_hold_on_losses_and_value_calibra
     assert inf_l.action == AlphaAction.HOLD
     assert inf_w.predicted_value_pct > Decimal("0.0100")
     assert inf_l.predicted_value_pct < Decimal("-0.0100")
+
+
+def test_alphazero_multi_bar_self_play_gym_on_real_candles(tmp_path, monkeypatch):
+    """Verifies AlphaZero multi-bar gym: tail-slicing, purge gap, PC-only guard, legal masking, and OOS Decimal eval."""
+    import datetime
+    from src.quant.alpha.self_play_gym import AlphaZeroSelfPlayGym
+
+    # Write a clean 120-bar real-format OHLCV CSV (strictly chronological)
+    csv_path = tmp_path / "binance_BTCUSDT_1h.csv"
+    lines = ["timestamps,open,high,low,close,volume,amount"]
+    px = Decimal("50000")
+    base_dt = datetime.datetime(2026, 11, 1, 0, 0, tzinfo=datetime.timezone.utc)
+    for i in range(120):
+        dt = base_dt + datetime.timedelta(hours=i)
+        drift = Decimal("180") if (i % 18) < 10 else Decimal("-140")
+        o = px
+        c = max(Decimal("1000"), o + drift)
+        h = max(o, c) + Decimal("90")
+        l = min(o, c) - Decimal("90")
+        px = c
+        lines.append(f"{dt.strftime('%Y-%m-%d %H:%M:%S')},{o},{h},{l},{c},1200,60000000")
+    csv_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    gym = AlphaZeroSelfPlayGym(data_dir=str(tmp_path), allowed_symbols=["BTCUSDT"])
+    assert "BTCUSDT" in gym.datasets and len(gym.datasets["BTCUSDT"]) == 120
+    warmup, train_end, oos_start = gym._split_bounds(120)
+    assert oos_start - train_end >= 6  # Strict purge gap enforced
+
+    # PC-Only Enforcement (Lesson #23)
+    net = AlphaPolicyValueNet()
+    monkeypatch.setenv("KRONOS_INSTANCE_TAG", "AWS")
+    with pytest.raises(RuntimeError, match="PC_ONLY_ENFORCEMENT"):
+        gym.generate_self_play_samples(net)
+
+    monkeypatch.setenv("KRONOS_INSTANCE_TAG", "PC")
+    samples = gym.generate_self_play_samples(net)
+    assert len(samples) >= 30
+    assert all(len(s.state_vector) == 18 and len(s.target_probs) == 5 and len(s.legal_mask) == 5 for s in samples)
+
+    loss_info = gym.train_net_on_self_play(net, samples, epochs=6, seed=7)
+    assert loss_info["loss"] > 0.0
+    oos = gym.evaluate_policy_oos(net)
+    assert oos.symbols_evaluated == 1
+    assert oos.total_oos_bars >= 20
+    assert isinstance(oos.net_calmar, Decimal) and isinstance(oos.max_drawdown_pct, Decimal)

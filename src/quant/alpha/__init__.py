@@ -61,6 +61,12 @@ from src.quant.alpha.fleet_knowledge_loader import (
     compact_knowledge_for_prompt,
     load_fleet_knowledge_digest,
 )
+from src.quant.alpha.self_play_gym import (
+    AlphaZeroSelfPlayGym,
+    OosGymEvalResult,
+    SelfPlaySample,
+    load_real_binance_candles,
+)
 
 __all__ = [
     "ACTION_DIM",
@@ -68,8 +74,12 @@ __all__ = [
     "AlphaAIRouter",
     "AlphaAction",
     "AlphaExperienceRecorder",
+    "AlphaZeroSelfPlayGym",
+    "OosGymEvalResult",
+    "SelfPlaySample",
     "compact_knowledge_for_prompt",
     "load_fleet_knowledge_digest",
+    "load_real_binance_candles",
     "AlphaGenerationManifest",
     "AlphaImmutableSafetyWrapper",
     "AlphaMessage",
