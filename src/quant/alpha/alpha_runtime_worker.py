@@ -294,6 +294,9 @@ def hydrate_fleet_ledgers(
                     net_return_pct=net_ret,
                     state_vector=vec,
                     has_real_telemetry=False,
+                    gross_return_pct=(net_ret + Decimal("0.0010")).quantize(Q4),
+                    exit_reason="TIGER_SETTLED",
+                    hold_duration_seconds=max(0, (exit_ms - entry_ms) // 1000),
                 )
                 raw_items.append((entry_ms, rec))
                 if prov == TradeProvenance.LEGACY_PAPER:
@@ -311,10 +314,10 @@ def hydrate_fleet_ledgers(
             conn = sqlite3.connect(f"file:{lessons_db}?mode=ro", uri=True)
             out_rows = conn.execute(
                 "SELECT trade_id, symbol, side, forecast_confidence, realized_pnl_usd, "
-                "created_at, execution_mode FROM trade_outcomes ORDER BY created_at ASC"
+                "created_at, execution_mode, exit_reason FROM trade_outcomes ORDER BY created_at ASC"
             ).fetchall()
             for idx, r in enumerate(out_rows):
-                tid, sym, side, conf, pnl_usd, c_at, mode = r
+                tid, sym, side, conf, pnl_usd, c_at, mode, ex_reason = r
                 sym_u = str(sym or "BTCUSDT").upper()
                 side_u = "BUY" if str(side or "BUY").upper() in ("BUY", "LONG") else "SELL"
                 pnl_d = _dec(pnl_usd, "0")
@@ -365,6 +368,9 @@ def hydrate_fleet_ledgers(
                     net_return_pct=net_ret,
                     state_vector=vec,
                     has_real_telemetry=False,
+                    gross_return_pct=(net_ret + Decimal("0.0010")).quantize(Q4),
+                    exit_reason=str(ex_reason or "TEMPORAL_EXIT").upper(),
+                    hold_duration_seconds=43200 if "12H" in str(ex_reason or "").upper() else 900,
                 )
                 raw_items.append((entry_ms, rec))
                 if prov == TradeProvenance.LEGACY_PAPER:
@@ -422,6 +428,9 @@ def hydrate_fleet_ledgers(
                     net_return_pct=net_ret,
                     state_vector=vec,
                     has_real_telemetry=False,
+                    gross_return_pct=(net_ret + Decimal("0.0010") + slip_d).quantize(Q4),
+                    exit_reason="SCALPER_SETTLED",
+                    hold_duration_seconds=max(0, (exit_ms - entry_ms) // 1000),
                 )
                 raw_items.append((entry_ms, rec))
                 if prov == TradeProvenance.LEGACY_PAPER:
@@ -450,6 +459,7 @@ def hydrate_fleet_ledgers(
                     exit_p = _dec(t.get("exit_price"), "0")
                     notional = _dec(t.get("notional"), "0")
                     net_pnl = _dec(t.get("net_pnl"), "0")
+                    gross_pnl = _dec(t.get("gross_pnl"), str(net_pnl))
                     fee_usd = abs(_dec(t.get("fee"), "0"))
                     # Anti-GIGO: skip empty/corrupt $0 placeholder rows
                     if entry_p <= ZERO or exit_p <= ZERO or notional <= ZERO:
@@ -458,12 +468,20 @@ def hydrate_fleet_ledgers(
                         continue
                     side_u = "BUY" if str(t.get("side") or "BUY").upper() in ("BUY", "LONG") else "SELL"
                     net_ret = max(Decimal("-0.10"), min(Decimal("0.10"), net_pnl / notional)).quantize(Q4)
+                    gross_ret = max(Decimal("-0.10"), min(Decimal("0.10"), gross_pnl / notional)).quantize(Q4)
                     fee_pct = max(Decimal("0.0002"), min(Decimal("0.0100"), fee_usd / notional)).quantize(Q4)
                     entry_ms = _parse_ts_ms(t.get("entry_time"), 1_700_300_000_000 + idx * 60_000)
                     exit_ms = max(entry_ms, _parse_ts_ms(t.get("exit_time"), entry_ms + 300_000))
+                    dur_sec = max(0, int(float(t.get("duration_seconds") or ((exit_ms - entry_ms) // 1000))))
                     basket, tier = _classify_basket_and_tier(sym_u)
                     oid = str(t.get("order_id") or f"{bucket_name}_{idx}")
                     cid = str(t.get("client_order_id") or "").upper()
+                    exit_rsn = (
+                        "STOP_LOSS" if cid.startswith("SL_")
+                        else "TAKE_PROFIT" if cid.startswith("TP_")
+                        else "RATCHET_TRAIL" if cid.startswith("RATCHET")
+                        else "EXCHANGE_SETTLED"
+                    )
                     bot_id = "NEON_READONLY" if (cid.startswith("NEON") or bucket_name == "macro_trades") else default_bot
                     cell = RegimeCell.CELL_A_TREND
                     sl = (entry_p * (Decimal("0.985") if side_u == "BUY" else Decimal("1.015"))).quantize(Decimal("0.000001"))
@@ -495,6 +513,9 @@ def hydrate_fleet_ledgers(
                         net_return_pct=net_ret,
                         state_vector=vec,
                         has_real_telemetry=False,
+                        gross_return_pct=gross_ret,
+                        exit_reason=exit_rsn,
+                        hold_duration_seconds=dur_sec,
                     )
                     raw_items.append((entry_ms, rec))
                     stats["live_audit"] += 1
@@ -559,6 +580,9 @@ def hydrate_fleet_ledgers(
                     net_return_pct=net_ret,
                     state_vector=vec,
                     has_real_telemetry=False,
+                    gross_return_pct=(net_ret + fee_pct).quantize(Q4),
+                    exit_reason=str(ht.get("exit_reason") or "HVN_SETTLED").upper(),
+                    hold_duration_seconds=max(0, (closed_ms - opened_ms) // 1000),
                 )
                 raw_items.append((opened_ms, rec))
                 if prov == TradeProvenance.LEGACY_PAPER:
@@ -616,6 +640,9 @@ def hydrate_fleet_ledgers(
                     net_return_pct=net_ret,
                     state_vector=vec,
                     has_real_telemetry=False,
+                    gross_return_pct=(net_ret + fee_pct).quantize(Q4),
+                    exit_reason=str(nt.get("exit_reason") or "NEON_AWS_SETTLED").upper(),
+                    hold_duration_seconds=max(0, int(float(nt.get("duration_seconds") or ((exit_ms - entry_ms) // 1000)))),
                 )
                 raw_items.append((entry_ms, rec))
                 stats["neon_readonly"] += 1
@@ -669,18 +696,19 @@ def run_autonomous_alpha_cycle(
 
     all_records = replay_buffer.get_records()
     real_records = [r for r in all_records if r.has_real_telemetry]
-    # Anti-GIGO Automatic Cutover: once >= 60 genuine entry-time 18D telemetry records exist,
-    # drop legacy proxy-feature rows completely so ALPHA trains ONLY on real market board states.
+    # Sovereign Live Gold-Mine Protection: real exchange-settled LIVE trades (10x authority)
+    # are NEVER dropped. Once >= 60 real 18D episodes exist, keep ALL LIVE trades + real 18D rows
+    # and drop only legacy proxy paper rows.
     if len(real_records) >= 60:
-        records = real_records
+        records = [r for r in all_records if r.provenance == TradeProvenance.LIVE or r.has_real_telemetry]
         train_buffer = AlphaReplayBuffer(cluster_bucket_ms=replay_buffer.cluster_bucket_ms)
-        for r in real_records:
+        for r in records:
             train_buffer.ingest(r)
-        training_mode = "PURE_REAL_18D"
+        training_mode = "SOVEREIGN_LIVE_PLUS_REAL_18D"
     else:
         records = all_records
         train_buffer = replay_buffer
-        training_mode = "COLD_START_LIVE_BOOTSTRAP"
+        training_mode = "COLD_START_LIVE_GOLD_MINE"
 
     if len(records) < 80:
         return {
@@ -791,6 +819,118 @@ def run_autonomous_alpha_cycle(
         "champion_elo": str(match.champion_new_elo),
         "clusters_tagged": tagged,
         "parity_alerted": parity_alerted,
+    }
+
+
+def compute_live_gold_mine_forensics(replay_buffer: AlphaReplayBuffer) -> Dict[str, Any]:
+    """
+    Sovereign Ground-Truth Forensic Report strictly over real exchange-settled LIVE trades
+    (excluding all paper/simulated trades). Decomposes WHY we win vs. WHY we lose from
+    realized fees, fee-killed wins, exit reasons, hold-duration asymmetry, side asymmetry,
+    and symbol-level net expectancy.
+    """
+    live_recs = [
+        r for r in replay_buffer.get_records(include_ghosts=False)
+        if r.provenance == TradeProvenance.LIVE
+    ]
+    if not live_recs:
+        return {
+            "live_trades_count": 0,
+            "authority_weight": "10.0x (12.5x tail/fee-killed)",
+            "available": False,
+        }
+
+    wins = [r for r in live_recs if r.net_return_pct > ZERO]
+    losses = [r for r in live_recs if r.net_return_pct < ZERO]
+    fee_killed = [r for r in live_recs if r.fee_killed_win]
+
+    gross_win = sum((r.net_return_pct for r in wins), ZERO)
+    gross_loss = sum((abs(r.net_return_pct) for r in losses), ZERO)
+    pf = (gross_win / gross_loss).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if gross_loss > ZERO else Decimal("9.99")
+    wr_pct = ((Decimal(len(wins)) / Decimal(len(live_recs))) * Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    avg_win_pct = (gross_win / Decimal(max(1, len(wins))) * Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    avg_loss_pct = (-(gross_loss / Decimal(max(1, len(losses)))) * Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    mean_exp_pct = (sum((r.net_return_pct for r in live_recs), ZERO) / Decimal(len(live_recs)) * Decimal("100")).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+    avg_fric_bps = (
+        sum((r.realized_friction_pct for r in live_recs), ZERO) / Decimal(len(live_recs)) * Decimal("10000")
+    ).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+
+    eq = 1.0
+    for r in live_recs:
+        eq *= max(0.01, 1.0 + float(r.net_return_pct))
+    comp_ret_pct = Decimal(str(round((eq - 1.0) * 100.0, 2)))
+
+    # Hold duration asymmetry (wins vs losses, in minutes, strictly from non-zero recorded holds)
+    win_durs = [r.hold_duration_seconds for r in wins if r.hold_duration_seconds > 0]
+    loss_durs = [r.hold_duration_seconds for r in losses if r.hold_duration_seconds > 0]
+    avg_win_min = round(sum(win_durs) / len(win_durs) / 60.0, 1) if win_durs else 0.0
+    avg_loss_min = round(sum(loss_durs) / len(loss_durs) / 60.0, 1) if loss_durs else 0.0
+
+    # Side asymmetry (LONG vs SHORT on real live capital)
+    side_stats: Dict[str, Dict[str, Any]] = {}
+    for side_k in ("BUY", "SELL"):
+        sub = [r for r in live_recs if r.side == side_k]
+        if sub:
+            sw = sum(1 for r in sub if r.net_return_pct > ZERO)
+            s_exp = (sum((r.net_return_pct for r in sub), ZERO) / Decimal(len(sub)) * Decimal("100")).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+            side_stats["LONG" if side_k == "BUY" else "SHORT"] = {
+                "trades": len(sub),
+                "win_rate_pct": str(((Decimal(sw) / Decimal(len(sub))) * Decimal("100")).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)),
+                "expectancy_pct": str(s_exp),
+            }
+
+    # Exit reason breakdown (why live trades actually closed)
+    by_exit: Dict[str, List[FleetTradeRecord]] = {}
+    for r in live_recs:
+        key = r.exit_reason or "UNKNOWN"
+        by_exit.setdefault(key, []).append(r)
+    exit_breakdown = {
+        k: {
+            "trades": len(v),
+            "win_rate_pct": str(((Decimal(sum(1 for x in v if x.net_return_pct > ZERO)) / Decimal(len(v))) * Decimal("100")).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)),
+            "expectancy_pct": str((sum((x.net_return_pct for x in v), ZERO) / Decimal(len(v)) * Decimal("100")).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)),
+        }
+        for k, v in sorted(by_exit.items(), key=lambda kv: len(kv[1]), reverse=True)[:6]
+    }
+
+    # Symbol-level live truth (top winners vs top bleeders)
+    by_sym: Dict[str, List[FleetTradeRecord]] = {}
+    for r in live_recs:
+        by_sym.setdefault(r.symbol, []).append(r)
+    sym_rows = []
+    for sym, v in by_sym.items():
+        if len(v) < 3:
+            continue
+        s_sum = sum((x.net_return_pct for x in v), ZERO) * Decimal("100")
+        s_wr = (Decimal(sum(1 for x in v if x.net_return_pct > ZERO)) / Decimal(len(v))) * Decimal("100")
+        sym_rows.append((s_sum, {
+            "symbol": sym,
+            "trades": len(v),
+            "win_rate_pct": str(s_wr.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)),
+            "sum_net_return_pct": str(s_sum.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
+        }))
+    sym_rows.sort(key=lambda item: item[0], reverse=True)
+
+    return {
+        "available": True,
+        "authority_weight": "10.0x (12.5x tail/fee-killed)",
+        "live_trades_count": len(live_recs),
+        "live_wins": len(wins),
+        "live_losses": len(losses),
+        "live_win_rate_pct": str(wr_pct),
+        "live_profit_factor": str(pf),
+        "live_compounded_net_return_pct": str(comp_ret_pct),
+        "live_expectancy_pct": str(mean_exp_pct),
+        "live_avg_win_pct": str(avg_win_pct),
+        "live_avg_loss_pct": str(avg_loss_pct),
+        "fee_killed_wins_count": len(fee_killed),
+        "avg_live_friction_bps": str(avg_fric_bps),
+        "avg_win_hold_min": avg_win_min,
+        "avg_loss_hold_min": avg_loss_min,
+        "side_asymmetry": side_stats,
+        "exit_reason_breakdown": exit_breakdown,
+        "top_live_winners": [row for _, row in sym_rows[:5]],
+        "top_live_bleeders": [row for _, row in sym_rows[-5:][::-1]],
     }
 
 

@@ -31,15 +31,15 @@ class AlphaAction(IntEnum):
 
 
 class TradeProvenance(str, Enum):
-    """Experience replay source classification with strict anti-false-hope weighting."""
-    LIVE = "LIVE"                        # 4.0x weight
-    REALISTIC_PAPER = "REALISTIC_PAPER"  # 1.0x weight
-    GHOST_BLOCKED = "GHOST_BLOCKED"      # 0.5x weight (counterfactual vetoed trades)
-    LEGACY_PAPER = "LEGACY_PAPER"        # 0.0x weight (strictly quarantined/excluded)
+    """Experience replay source classification with Sovereign Live Gold-Mine authority."""
+    LIVE = "LIVE"                        # 10.0x Sovereign Ground Truth (12.5x on fee-killed/tail residuals)
+    REALISTIC_PAPER = "REALISTIC_PAPER"  # 1.0x Auxiliary L2 Exploration Simulator
+    GHOST_BLOCKED = "GHOST_BLOCKED"      # 0.5x Verified Counterfactuals Only
+    LEGACY_PAPER = "LEGACY_PAPER"        # 0.0x Quarantined / Excluded
 
 
 PROVENANCE_WEIGHTS: Dict[TradeProvenance, Decimal] = {
-    TradeProvenance.LIVE: Decimal("4.0000"),
+    TradeProvenance.LIVE: Decimal("10.0000"),
     TradeProvenance.REALISTIC_PAPER: Decimal("1.0000"),
     TradeProvenance.GHOST_BLOCKED: Decimal("0.5000"),
     TradeProvenance.LEGACY_PAPER: Decimal("0.0000"),
@@ -176,6 +176,24 @@ class FleetTradeRecord:
     effective_weight: Decimal = Decimal("0")
     episode_cluster_id: Optional[str] = None
     has_real_telemetry: bool = True
+    # Post-trade residual forensics (strictly outcome metadata; NEVER injected into entry state_vector)
+    gross_return_pct: Optional[Decimal] = None
+    exit_reason: str = ""
+    hold_duration_seconds: int = 0
+
+    @property
+    def fee_killed_win(self) -> bool:
+        """True when real gross trade move was profitable but exchange fees flipped net PnL <= 0."""
+        return (
+            self.gross_return_pct is not None
+            and self.gross_return_pct > Decimal("0")
+            and self.net_return_pct <= Decimal("0")
+        )
+
+    @property
+    def realized_friction_pct(self) -> Decimal:
+        """Total realized exchange execution tax (fees + slippage)."""
+        return abs(self.fee_pct) + abs(self.realized_slippage_pct)
 
     def __post_init__(self) -> None:
         if self.exit_bar_idx < self.entry_bar_idx:

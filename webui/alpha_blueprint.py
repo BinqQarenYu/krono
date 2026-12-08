@@ -17,6 +17,7 @@ from src.quant.alpha.alpha_arena import AlphaSelfPlayArena
 from src.quant.alpha.alpha_replay_buffer import AlphaReplayBuffer
 from src.quant.alpha.alpha_runtime_worker import (
     AlphaAutonomousLoop,
+    compute_live_gold_mine_forensics,
     compute_north_star_scoreboard,
 )
 from src.quant.alpha.experience_recorder import AlphaExperienceRecorder
@@ -80,6 +81,7 @@ class AlphaDashboardRuntime:
             exp_delta = str(champ_manifest.oos_expectancy_pct)
 
         scoreboard = compute_north_star_scoreboard(self.arena, self.replay_buffer, self.broker)
+        live_gold_mine = compute_live_gold_mine_forensics(self.replay_buffer)
         fleet_learnings = load_fleet_knowledge_digest(self.data_dir)
         darwin_summary = None
         if self.darwin_daemon is not None:
@@ -101,6 +103,7 @@ class AlphaDashboardRuntime:
             "hydration_stats": self.worker.hydration_stats,
             "last_cycle_result": self.worker.last_cycle_result,
             "north_star": scoreboard,
+            "live_gold_mine": live_gold_mine,
             "fleet_learnings": fleet_learnings,
             "darwin_alignment": darwin_summary,
             "active_champion": champ_manifest.to_dict(),
@@ -163,10 +166,11 @@ def create_alpha_blueprint(
             "parity_pct": str(parity.parity_pct),
             "parity_drift_flagged": parity.drift_flagged,
             "trainable_fleet_records": prov["total_trainable"],
-            "live_trades_4x": prov["counts"].get("LIVE", 0),
+            "live_trades_10x_gold_mine": prov["counts"].get("LIVE", 0),
             "paper_trades_1x": prov["counts"].get("REALISTIC_PAPER", 0),
             "quarantined_legacy_trades": prov["quarantined_legacy_count"],
             "episode_clusters": prov["episode_cluster_count"],
+            "live_gold_mine_residuals": compute_live_gold_mine_forensics(rt.replay_buffer),
             "data_hygiene": sb.get("data_hygiene", {}),
             "fleet_learnings": compact_knowledge_for_prompt(load_fleet_knowledge_digest(rt.data_dir)),
             "graduation_stage": sb.get("stage"),

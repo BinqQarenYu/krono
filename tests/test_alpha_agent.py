@@ -220,8 +220,16 @@ def test_replay_buffer_correlated_loss_clustering_provenance_and_niche_isolation
     total_shock_weight = sum((r.effective_weight for r in buf.get_records()), Decimal("0"))
     assert Decimal("0.999") <= total_shock_weight <= Decimal("1.001")
 
-    # Provenance authority: LIVE = 4x, GHOST_BLOCKED = 0.5x, LEGACY_PAPER = 0 (quarantined)
+    # Provenance authority: LIVE = 10x Sovereign Gold Mine (12.5x on >=2% tail/fee-killed), GHOST = 0.5x, LEGACY = 0
+    live_std = _make_fleet_record("live_std", provenance=TradeProvenance.LIVE, net_ret="0.0150")
     live_win = _make_fleet_record("live_1", provenance=TradeProvenance.LIVE, net_ret="0.0200")
+    live_win.gross_return_pct = Decimal("0.0210")
+    live_win.exit_reason = "TAKE_PROFIT"
+    live_win.hold_duration_seconds = 5400
+    live_fk = _make_fleet_record("live_fk", provenance=TradeProvenance.LIVE, net_ret="-0.0004", entry_ts_ms=2_500_000)
+    live_fk.gross_return_pct = Decimal("0.0008")
+    live_fk.exit_reason = "STOP_LOSS"
+    live_fk.hold_duration_seconds = 1800
     ghost_rec = _make_fleet_record("ghost_1", provenance=TradeProvenance.GHOST_BLOCKED, net_ret="0.0100")
     legacy_rec = _make_fleet_record("legacy_1", provenance=TradeProvenance.LEGACY_PAPER, net_ret="0.0500")
     mr_rec = _make_fleet_record(
@@ -229,14 +237,26 @@ def test_replay_buffer_correlated_loss_clustering_provenance_and_niche_isolation
         provenance=TradeProvenance.REALISTIC_PAPER, net_ret="0.0140",
     )
 
+    assert buf.ingest(live_std)[0] is True
     assert buf.ingest(live_win)[0] is True
+    assert buf.ingest(live_fk)[0] is True
     assert buf.ingest(ghost_rec)[0] is True
     assert buf.ingest(legacy_rec) == (False, "QUARANTINED_LEGACY_PAPER")
     assert buf.ingest(mr_rec)[0] is True
 
-    assert live_win.effective_weight == Decimal("4.000000")
+    assert live_std.effective_weight == Decimal("10.000000")
+    assert live_win.effective_weight == Decimal("12.500000")  # >=2% live tail residual emphasis
+    assert live_fk.fee_killed_win is True and live_fk.effective_weight == Decimal("12.500000")
     assert ghost_rec.effective_weight == Decimal("0.500000")
     assert legacy_rec.effective_weight == Decimal("0")
+
+    from src.quant.alpha.alpha_runtime_worker import compute_live_gold_mine_forensics
+    gm = compute_live_gold_mine_forensics(buf)
+    assert gm["available"] is True
+    assert gm["live_trades_count"] == 3
+    assert gm["fee_killed_wins_count"] == 1
+    assert gm["avg_win_hold_min"] == 90.0
+    assert gm["avg_loss_hold_min"] == 30.0
 
     # Niche isolation: MEAN_REVERSION query returns ONLY mr_1, zero TREND contamination
     mr_only = buf.get_records(strategy_archetype="MEAN_REVERSION", regime_cell=RegimeCell.CELL_B_RANGE)
@@ -244,7 +264,7 @@ def test_replay_buffer_correlated_loss_clustering_provenance_and_niche_isolation
 
     summary = buf.provenance_summary()
     assert summary["quarantined_legacy_count"] == 1
-    assert summary["episode_cluster_count"] == 1
+    assert summary["episode_cluster_count"] == 2  # 30-trade shock cluster + live_fk isolated loss
 
     # Lookahead record fails loudly
     with pytest.raises(ValueError, match="LOOKAHEAD_BIAS"):

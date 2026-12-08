@@ -30,8 +30,9 @@
   - **Pre-L2 Paper Quarantine:** Historical `PAPER` rows logged before the L2 broker cutover (`2026-12-07T18:00Z`) are automatically quarantined as `LEGACY_PAPER (0x)` so optimistic pre-L2 paper fills never poison gradients.
   - **Real Entry-Time 18D Telemetry (`data/alpha_experiences.jsonl`):** `AlphaExperienceRecorder` snapshots the exact live 18D Darwin/microstructure vector at entry decision time `t` (zero exit-time backfill, zero `net_ret_hint` target leakage). Once `>= 60` real 18D episodes exist, ALPHA automatically switches to `PURE_REAL_18D` training (dropping legacy proxy-feature rows), and **Stage 2 / Stage 3 graduation hard-requires `real_telemetry_ge_50`**.
   - **Zero Hardcoded Ghost Rewards:** Unverified quarantine blocks are never assigned fabricated `+0.0020` rewards; counterfactual `GHOST_BLOCKED` records require real forward mark prices (`price(t + horizon)`).
-- **Provenance & Episode Clustering (`alpha_replay_buffer.py`):**
-  - `LIVE = 4x`, `REALISTIC_PAPER = 1x`, `GHOST_BLOCKED = 0.5x`, `LEGACY_PAPER = 0x` (quarantined).
+- **Sovereign Live Gold-Mine Authority & Residual Forensics (`alpha_replay_buffer.py`, `alpha_runtime_worker.py`):**
+  - **`LIVE = 10x`** Sovereign Ground Truth (**`12.5x`** on LIVE fee-killed wins & `>= 2%` tail live outcomes), **`REALISTIC_PAPER = 1x`** (auxiliary L2 exploration simulator), **`GHOST_BLOCKED = 0.5x`**, **`LEGACY_PAPER = 0x`** (quarantined).
+  - Real exchange-settled LIVE trades are **never dropped** during `SOVEREIGN_LIVE_PLUS_REAL_18D` cutover, and post-trade residual forensics (`gross_return_pct`, fee-killed wins, `exit_reason`, hold-duration asymmetry, side asymmetry, symbol winners/bleeders) are exposed in `/api/alpha/state -> live_gold_mine` and `Ask ALPHA` strictly without lookahead leakage into entry `state_vector`.
   - Simultaneous fleet losses in the same `(15m bucket, basket)` collapse into one `MarketEpisodeCluster` with `1/m` weight normalization so one crash counts as one lesson, not 30.
   - Strict `(strategy_archetype, regime_cell, liquidity_tier)` niche isolation.
 - **Ollama-First + Gemini VIP-Only Router (`alpha_ai_router.py`):**

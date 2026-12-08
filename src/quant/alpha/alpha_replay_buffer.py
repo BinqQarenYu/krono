@@ -2,7 +2,8 @@
 src/quant/alpha/alpha_replay_buffer.py — Fleet-Wide Provenance-Weighted Experience Replay Buffer.
 
 Pools settled trades and counterfactual blocked 'Ghost Trades' across the Kronos fleet:
-1. Provenance Weighting: LIVE = 4x, REALISTIC_PAPER = 1x, GHOST_BLOCKED = 0.5x,
+1. Sovereign Live Gold-Mine Authority: LIVE = 10x (12.5x on fee-killed wins & >=2% tail
+   live residuals), REALISTIC_PAPER = 1x (auxiliary L2 exploration), GHOST_BLOCKED = 0.5x,
    LEGACY_PAPER = 0x (strictly quarantined & excluded from training).
 2. Correlated Event Clustering: Groups simultaneous fleet losses in the same
    (15m time bucket, basket) into a single MarketEpisodeCluster, normalizing each
@@ -67,7 +68,14 @@ class AlphaReplayBuffer:
         if record.record_id in self._records:
             return False, "DUPLICATE_RECORD_ID"
 
-        record.base_weight = PROVENANCE_WEIGHTS[record.provenance]
+        base_w = PROVENANCE_WEIGHTS[record.provenance]
+        # Sovereign Live Residual Emphasis: real exchange-settled LIVE fee-killed wins or
+        # decisive >=2% live tail outcomes teach sharpest why real capital wins or loses.
+        if record.provenance == TradeProvenance.LIVE and (
+            record.fee_killed_win or abs(record.net_return_pct) >= Decimal("0.0200")
+        ):
+            base_w = (base_w * Decimal("1.25")).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+        record.base_weight = base_w
         self._records[record.record_id] = record
         self._ordered_ids.append(record.record_id)
 
