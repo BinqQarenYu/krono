@@ -101,13 +101,13 @@ def fetch_symbol_recent_klines(symbol: str, limit: int = 30, max_age_seconds: fl
         if (now - cached_ts) < max_age_seconds and len(cached_data) >= limit:
             return cached_data
 
-    url = f"https://fapi.binance.com/fapi/v1/klines?symbol={symbol}&interval=1m&limit={limit}"
-    req = urllib.request.Request(url, headers={"User-Agent": "Kronos-TigerScalper/1.0"})
     try:
-        with urllib.request.urlopen(req, timeout=5) as response:
-            data = json.loads(response.read().decode("utf-8"))
+        from src.quant.shared_market_cache import get_shared_klines
+        data = get_shared_klines(symbol, interval="1m", limit=limit, ttl_seconds=int(max_age_seconds), timeout=5)
+        if data:
             _KLINE_CACHE[symbol] = (now, data)
             return data
+        return _KLINE_CACHE[symbol][1] if symbol in _KLINE_CACHE else []
     except Exception as e:
         logger.warning(f"[KLINES ERROR] Failed to fetch 1m klines for {symbol}: {e}")
         if symbol in _KLINE_CACHE:
