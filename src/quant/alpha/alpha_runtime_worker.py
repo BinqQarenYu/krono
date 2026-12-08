@@ -60,6 +60,7 @@ REALISTIC_PAPER_CUTOVER_MS = int(
 MAJOR_BASKET = frozenset({"BTCUSDT", "ETHUSDT", "BNBUSDT"})
 L1_BASKET = frozenset({"SOLUSDT", "AVAXUSDT", "ADAUSDT", "SUIUSDT", "XRPUSDT", "LINKUSDT"})
 MEME_BASKET = frozenset({"DOGEUSDT", "1000PEPEUSDT", "PEPEUSDT", "WIFUSDT", "BONKUSDT"})
+TRADFI_NEON_BASKET = frozenset({"NVDAUSDT", "TQQQUSDT", "SQQQUSDT", "QQQUSDT", "SPYUSDT", "TSLAUSDT", "XAUUSDT", "XAGUSDT", "SOXLUSDT", "SOXSUSDT"})
 
 
 def _parse_ts_ms(raw: Any, fallback_ms: int) -> int:
@@ -79,6 +80,8 @@ def _parse_ts_ms(raw: Any, fallback_ms: int) -> int:
 
 def _classify_basket_and_tier(symbol: str) -> Tuple[str, str]:
     sym = symbol.upper()
+    if sym in TRADFI_NEON_BASKET:
+        return "TRADFI_NEON", "TIER1_MAJOR"
     if sym in MAJOR_BASKET:
         return "BTC_BETA", "TIER1_MAJOR"
     if sym in L1_BASKET:
@@ -141,13 +144,19 @@ def hydrate_fleet_ledgers(
     replay_buffer: AlphaReplayBuffer,
     broker: RealisticPaperBroker,
     data_dir: str = "data",
+    neon_live_trades: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> Dict[str, int]:
     """
-    Read-only hydration of real historical Kronos fleet trades into ALPHA's Replay Buffer
-    and Paper-vs-Live Parity tracker.
+    Read-only hydration of ALL real Kronos fleet trades (including read-only NEON live
+    exchange trades, live_audit_summary.json, HVN L2 paper, Macro Storm, Apex Scalper,
+    Stalking Tiger, and 18D entry-time alpha_experiences.jsonl) into ALPHA's Replay Buffer.
+    Live NEON execution remains 100% air-gapped and untouched.
     """
     stats = {
         "real_18d": 0,
+        "live_audit": 0,
+        "neon_readonly": 0,
+        "hvn_paper": 0,
         "tiger": 0,
         "macro": 0,
         "scalper": 0,
@@ -169,8 +178,6 @@ def hydrate_fleet_ledgers(
                         continue
                     row = json.loads(line)
                     bot_u = str(row.get("bot_id") or "").upper()
-                    if bot_u == "NEON":
-                        continue
                     sym_u = str(row.get("symbol") or "").upper()
                     vec = tuple(float(v) for v in (row.get("state_vector") or []))
                     if len(vec) != 18 or not all(math.isfinite(v) for v in vec):
@@ -309,8 +316,6 @@ def hydrate_fleet_ledgers(
             for idx, r in enumerate(out_rows):
                 tid, sym, side, conf, pnl_usd, c_at, mode = r
                 sym_u = str(sym or "BTCUSDT").upper()
-                if sym_u in ("NVDAUSDT", "TQQQUSDT", "SOXLUSDT", "SOXSUSDT", "KORUUSDT", "CRCLUSDT"):
-                    continue  # Keep NEON TradFi isolated
                 side_u = "BUY" if str(side or "BUY").upper() in ("BUY", "LONG") else "SELL"
                 pnl_d = _dec(pnl_usd, "0")
                 notional = Decimal("50.00")
@@ -324,6 +329,7 @@ def hydrate_fleet_ledgers(
                 tp = Decimal("104.00") if side_u == "BUY" else Decimal("96.00")
                 entry_ms = _parse_ts_ms(c_at, 1_700_100_000_000 + idx * 60_000)
                 basket, tier = _classify_basket_and_tier(sym_u)
+                is_tradfi_neon = sym_u in TRADFI_NEON_BASKET
                 is_live = str(mode or "").upper() == "LIVE"
                 # Anti-GIGO: Quarantine pre-L2-cutover PAPER rows as LEGACY_PAPER (0x)
                 if is_live:
@@ -335,11 +341,11 @@ def hydrate_fleet_ledgers(
                 vec = _state_from_metrics(sym_u, entry_ms, side_u, tier, RegimeCell.CELL_A_TREND, 1.2 if side_u == "BUY" else -1.2, float(_dec(conf, "0.65")))
                 rec = FleetTradeRecord(
                     record_id=f"MACRO_{tid}_{idx}",
-                    bot_id="MACRO_STORM",
+                    bot_id="NEON_READONLY" if is_tradfi_neon else "MACRO_STORM",
                     symbol=sym_u,
                     basket=basket,
                     provenance=prov,
-                    strategy_archetype="TREND",
+                    strategy_archetype="NEON_SWING" if is_tradfi_neon else "TREND",
                     regime_cell=RegimeCell.CELL_A_TREND,
                     liquidity_tier=tier,
                     entry_bar_idx=0,
@@ -425,6 +431,196 @@ def hydrate_fleet_ledgers(
         except Exception as exc:
             logger.warning("Lessons DB hydration error: %s", exc)
             stats["errors"] += 1
+
+    # 3. Exchange-Settled Binance LIVE Audit Ledger (data/live_audit_summary.json — NEON baseline + Macro + Scalp)
+    live_audit_path = os.path.join(data_dir, "live_audit_summary.json")
+    if os.path.exists(live_audit_path):
+        try:
+            with open(live_audit_path, "r", encoding="utf-8") as f:
+                audit_data = json.load(f)
+            for bucket_name, archetype, default_bot in (
+                ("macro_trades", "NEON_SWING", "NEON_LIVE_AUDIT"),
+                ("scalp_trades", "TREND", "SCALP_LIVE_AUDIT"),
+            ):
+                for idx, t in enumerate(audit_data.get(bucket_name) or []):
+                    sym_u = str(t.get("symbol") or "").upper()
+                    if not sym_u:
+                        continue
+                    entry_p = _dec(t.get("entry_price"), "0")
+                    exit_p = _dec(t.get("exit_price"), "0")
+                    notional = _dec(t.get("notional"), "0")
+                    net_pnl = _dec(t.get("net_pnl"), "0")
+                    fee_usd = abs(_dec(t.get("fee"), "0"))
+                    # Anti-GIGO: skip empty/corrupt $0 placeholder rows
+                    if entry_p <= ZERO or exit_p <= ZERO or notional <= ZERO:
+                        continue
+                    if net_pnl == ZERO and fee_usd == ZERO:
+                        continue
+                    side_u = "BUY" if str(t.get("side") or "BUY").upper() in ("BUY", "LONG") else "SELL"
+                    net_ret = max(Decimal("-0.10"), min(Decimal("0.10"), net_pnl / notional)).quantize(Q4)
+                    fee_pct = max(Decimal("0.0002"), min(Decimal("0.0100"), fee_usd / notional)).quantize(Q4)
+                    entry_ms = _parse_ts_ms(t.get("entry_time"), 1_700_300_000_000 + idx * 60_000)
+                    exit_ms = max(entry_ms, _parse_ts_ms(t.get("exit_time"), entry_ms + 300_000))
+                    basket, tier = _classify_basket_and_tier(sym_u)
+                    oid = str(t.get("order_id") or f"{bucket_name}_{idx}")
+                    cid = str(t.get("client_order_id") or "").upper()
+                    bot_id = "NEON_READONLY" if (cid.startswith("NEON") or bucket_name == "macro_trades") else default_bot
+                    cell = RegimeCell.CELL_A_TREND
+                    sl = (entry_p * (Decimal("0.985") if side_u == "BUY" else Decimal("1.015"))).quantize(Decimal("0.000001"))
+                    tp = (entry_p * (Decimal("1.025") if side_u == "BUY" else Decimal("0.975"))).quantize(Decimal("0.000001"))
+                    vec = _state_from_metrics(sym_u, entry_ms, side_u, tier, cell, 1.1 if side_u == "BUY" else -1.1, 0.65)
+                    rec = FleetTradeRecord(
+                        record_id=f"LIVEAUDIT_{bucket_name}_{oid}",
+                        bot_id=bot_id,
+                        symbol=sym_u,
+                        basket=basket,
+                        provenance=TradeProvenance.LIVE,
+                        strategy_archetype=archetype,
+                        regime_cell=cell,
+                        liquidity_tier=tier,
+                        entry_bar_idx=0,
+                        exit_bar_idx=1,
+                        entry_ts_ms=entry_ms,
+                        exit_ts_ms=exit_ms,
+                        side=side_u,
+                        action_taken=AlphaAction.ENTER_LONG if side_u == "BUY" else AlphaAction.ENTER_SHORT,
+                        entry_price=entry_p,
+                        exit_price=exit_p,
+                        stop_loss=sl,
+                        take_profit=tp,
+                        notional_usd=max(Decimal("5"), notional.quantize(Decimal("0.01"))),
+                        expected_slippage_pct=Decimal("0.0006"),
+                        realized_slippage_pct=Decimal("0.0008"),
+                        fee_pct=fee_pct,
+                        net_return_pct=net_ret,
+                        state_vector=vec,
+                        has_real_telemetry=False,
+                    )
+                    raw_items.append((entry_ms, rec))
+                    stats["live_audit"] += 1
+                    if bot_id == "NEON_READONLY":
+                        stats["neon_readonly"] += 1
+        except Exception as exc:
+            logger.warning("Live audit summary hydration error: %s", exc)
+            stats["errors"] += 1
+
+    # 4. HVN-DOM-Absorption L2 Near-Reality Paper Ledger (data/hvn_paper_ledger.json)
+    hvn_ledger = os.path.join(data_dir, "hvn_paper_ledger.json")
+    if os.path.exists(hvn_ledger):
+        try:
+            with open(hvn_ledger, "r", encoding="utf-8") as f:
+                hdata = json.load(f)
+            for idx, ht in enumerate(hdata.get("recent_trades") or []):
+                sym_u = str(ht.get("symbol") or "").upper()
+                entry_p = _dec(ht.get("entry_price"), "0")
+                exit_p = _dec(ht.get("exit_price"), "0")
+                qty = _dec(ht.get("quantity"), "0")
+                if not sym_u or entry_p <= ZERO or exit_p <= ZERO or qty <= ZERO:
+                    continue
+                opened_ms = int(ht.get("opened_ts_ms") or 0)
+                closed_ms = int(ht.get("closed_ts_ms") or 0)
+                if opened_ms <= 0 or closed_ms < opened_ms:
+                    continue
+                notional = max(Decimal("5"), (entry_p * qty).quantize(Decimal("0.01")))
+                net_pnl = _dec(ht.get("net_pnl_usd"), "0")
+                fees_u = abs(_dec(ht.get("fees_usd"), "0"))
+                slip_u = abs(_dec(ht.get("slippage_usd"), "0"))
+                net_ret = max(Decimal("-0.10"), min(Decimal("0.10"), net_pnl / notional)).quantize(Q4)
+                fee_pct = max(Decimal("0.0002"), min(Decimal("0.0100"), fees_u / notional)).quantize(Q4)
+                slip_pct = max(Decimal("0.0001"), min(Decimal("0.0100"), slip_u / notional)).quantize(Q4)
+                side_u = "BUY" if str(ht.get("direction") or "LONG").upper() in ("BUY", "LONG") else "SELL"
+                basket, tier = _classify_basket_and_tier(sym_u)
+                prov = TradeProvenance.REALISTIC_PAPER if opened_ms >= REALISTIC_PAPER_CUTOVER_MS else TradeProvenance.LEGACY_PAPER
+                vec = _state_from_metrics(sym_u, opened_ms, side_u, tier, RegimeCell.CELL_B_RANGE, 0.4 if side_u == "BUY" else -0.4, 0.65)
+                pid = str(ht.get("position_id") or f"hvn_{idx}")
+                rec = FleetTradeRecord(
+                    record_id=f"HVN_{pid}",
+                    bot_id="HVN_ABSORPTION",
+                    symbol=sym_u,
+                    basket=basket,
+                    provenance=prov,
+                    strategy_archetype="MEAN_REVERSION",
+                    regime_cell=RegimeCell.CELL_B_RANGE,
+                    liquidity_tier=tier,
+                    entry_bar_idx=0,
+                    exit_bar_idx=1,
+                    entry_ts_ms=opened_ms,
+                    exit_ts_ms=closed_ms,
+                    side=side_u,
+                    action_taken=AlphaAction.ENTER_LONG if side_u == "BUY" else AlphaAction.ENTER_SHORT,
+                    entry_price=entry_p,
+                    exit_price=exit_p,
+                    stop_loss=(entry_p * (Decimal("0.99") if side_u == "BUY" else Decimal("1.01"))).quantize(Decimal("0.000001")),
+                    take_profit=(entry_p * (Decimal("1.02") if side_u == "BUY" else Decimal("0.98"))).quantize(Decimal("0.000001")),
+                    notional_usd=notional,
+                    expected_slippage_pct=slip_pct,
+                    realized_slippage_pct=slip_pct,
+                    fee_pct=fee_pct,
+                    net_return_pct=net_ret,
+                    state_vector=vec,
+                    has_real_telemetry=False,
+                )
+                raw_items.append((opened_ms, rec))
+                if prov == TradeProvenance.LEGACY_PAPER:
+                    stats["quarantined"] += 1
+                else:
+                    stats["hvn_paper"] += 1
+        except Exception as exc:
+            logger.warning("HVN paper ledger hydration error: %s", exc)
+            stats["errors"] += 1
+
+    # 5. Live NEON AWS Telemetry Trades (STRICTLY READ-ONLY, Anti-GIGO non-zero settled trades only)
+    if neon_live_trades:
+        for idx, nt in enumerate(neon_live_trades):
+            try:
+                sym_u = str(nt.get("symbol") or "").upper()
+                entry_p = _dec(nt.get("entry_price") or nt.get("price"), "0")
+                exit_p = _dec(nt.get("exit_price") or nt.get("close_price") or entry_p, "0")
+                net_pnl = _dec(nt.get("net_pnl_usd") if nt.get("net_pnl_usd") is not None else nt.get("realized_pnl_usd"), "0")
+                fee_usd = abs(_dec(nt.get("commission_usd") or nt.get("fees_usd"), "0"))
+                # Anti-GIGO: reject empty $0.00 placeholder records
+                if not sym_u or entry_p <= ZERO or (net_pnl == ZERO and fee_usd == ZERO):
+                    continue
+                notional = max(Decimal("10"), _dec(nt.get("notional_usd") or nt.get("notional"), "50"))
+                net_ret = max(Decimal("-0.10"), min(Decimal("0.10"), net_pnl / notional)).quantize(Q4)
+                fee_pct = max(Decimal("0.0002"), min(Decimal("0.0100"), fee_usd / notional)).quantize(Q4)
+                entry_ms = _parse_ts_ms(nt.get("entry_time") or nt.get("timestamp_utc") or nt.get("time_utc"), 1_700_400_000_000 + idx * 60_000)
+                exit_ms = max(entry_ms, _parse_ts_ms(nt.get("exit_time"), entry_ms + 300_000))
+                side_u = "BUY" if str(nt.get("side") or "BUY").upper() in ("BUY", "LONG") else "SELL"
+                basket, tier = _classify_basket_and_tier(sym_u)
+                tid = str(nt.get("order_id") or nt.get("trade_id") or idx)
+                vec = _state_from_metrics(sym_u, entry_ms, side_u, tier, RegimeCell.CELL_A_TREND, 1.0 if side_u == "BUY" else -1.0, 0.70)
+                rec = FleetTradeRecord(
+                    record_id=f"NEON_AWS_{tid}",
+                    bot_id="NEON_READONLY",
+                    symbol=sym_u,
+                    basket=basket,
+                    provenance=TradeProvenance.LIVE,
+                    strategy_archetype="NEON_SWING",
+                    regime_cell=RegimeCell.CELL_A_TREND,
+                    liquidity_tier=tier,
+                    entry_bar_idx=0,
+                    exit_bar_idx=1,
+                    entry_ts_ms=entry_ms,
+                    exit_ts_ms=exit_ms,
+                    side=side_u,
+                    action_taken=AlphaAction.ENTER_LONG if side_u == "BUY" else AlphaAction.ENTER_SHORT,
+                    entry_price=entry_p,
+                    exit_price=max(Decimal("0.000001"), exit_p),
+                    stop_loss=(entry_p * (Decimal("0.985") if side_u == "BUY" else Decimal("1.015"))).quantize(Decimal("0.000001")),
+                    take_profit=(entry_p * (Decimal("1.025") if side_u == "BUY" else Decimal("0.975"))).quantize(Decimal("0.000001")),
+                    notional_usd=notional.quantize(Decimal("0.01")),
+                    expected_slippage_pct=Decimal("0.0005"),
+                    realized_slippage_pct=Decimal("0.0007"),
+                    fee_pct=fee_pct,
+                    net_return_pct=net_ret,
+                    state_vector=vec,
+                    has_real_telemetry=False,
+                )
+                raw_items.append((entry_ms, rec))
+                stats["neon_readonly"] += 1
+            except Exception:
+                stats["errors"] += 1
 
     # Assign strictly chronological bar indices for Purged & Embargoed Walk-Forward splits
     raw_items.sort(key=lambda item: item[0])

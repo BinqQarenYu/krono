@@ -1,7 +1,7 @@
 # Kronos Autonomous Agent "ALPHA" — Policy+Value Learner, Hybrid AI Coach & `#alpha-brain` Dashboard
 
 > **One True Goal:** Become a **real, net-of-friction, profitable winning trader** (maximizing Out-of-Sample Net Compounded Profit per unit of Max Drawdown — **OOS Net Calmar**).  
-> **Live NEON Air-Gap:** Live **NEON** on AWS EC2 is strictly air-gapped and untouched. ALPHA trains offline on PC (`KRONOS_INSTANCE_TAG=PC`) and consumes only read-only settled fleet ledgers.
+> **Live NEON Air-Gap & Read-Only Learning:** Live **NEON** execution on AWS EC2 remains 100% air-gapped and untouched (ALPHA never edits or gates live NEON). ALPHA learns **strictly read-only** from ALL settled fleet ledgers & institutional knowledge — including NEON (`data/live_audit_summary.json`, `data/neon_ai_assessments.json`, read-only AWS NEON trades isolated in `TRADFI_NEON`/`NEON_SWING`), Macro Storm, Apex Scalper, Stalking Tiger, HVN-DOM-Absorption, Capital Recycler autopsies, and all 59 verified lessons in `data/lessons.db`.
 
 ---
 

@@ -57,6 +57,10 @@ from src.quant.alpha.alpha_ai_router import (
     ProviderRateLimitError,
 )
 from src.quant.alpha.experience_recorder import AlphaExperienceRecorder
+from src.quant.alpha.fleet_knowledge_loader import (
+    compact_knowledge_for_prompt,
+    load_fleet_knowledge_digest,
+)
 
 __all__ = [
     "ACTION_DIM",
@@ -64,6 +68,8 @@ __all__ = [
     "AlphaAIRouter",
     "AlphaAction",
     "AlphaExperienceRecorder",
+    "compact_knowledge_for_prompt",
+    "load_fleet_knowledge_digest",
     "AlphaGenerationManifest",
     "AlphaImmutableSafetyWrapper",
     "AlphaMessage",

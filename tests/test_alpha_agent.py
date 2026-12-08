@@ -620,3 +620,73 @@ def test_alpha_anti_gigo_experience_recorder_and_pre_l2_quarantine(tmp_path):
     assert sb["data_hygiene"]["real_telemetry_count"] == 1
     assert sb["gates"]["real_telemetry_ge_50"] is False
     assert sb["stage_number"] == 1
+
+
+def test_alpha_learns_from_all_fleet_and_neon_readonly_without_gigo(tmp_path):
+    """ALPHA hydrates live_audit_summary, HVN L2 paper, read-only NEON live trades, and fleet knowledge digest."""
+    import json
+    from src.quant.alpha.alpha_runtime_worker import hydrate_fleet_ledgers
+    from src.quant.alpha.fleet_knowledge_loader import (
+        compact_knowledge_for_prompt,
+        load_fleet_knowledge_digest,
+    )
+
+    # Write mock live_audit_summary.json + neon_ai_assessments.json + hvn_paper_ledger.json
+    (tmp_path / "live_audit_summary.json").write_text(json.dumps({
+        "macro_trades": [
+            {
+                "order_id": "1001", "symbol": "ETHUSDT", "side": "BUY",
+                "entry_price": "3000", "exit_price": "3060", "notional": "100",
+                "gross_pnl": "2.00", "fee": "0.08", "net_pnl": "1.92",
+                "entry_time": "2026-12-01T10:00:00+00:00", "exit_time": "2026-12-01T11:00:00+00:00",
+                "client_order_id": "NEON_ETH_1",
+            },
+            # $0 placeholder row must be rejected by Anti-GIGO
+            {
+                "order_id": "1002", "symbol": "BTCUSDT", "side": "BUY",
+                "entry_price": "68000", "exit_price": "68000", "notional": "100",
+                "gross_pnl": "0", "fee": "0", "net_pnl": "0",
+                "entry_time": "2026-12-01T12:00:00+00:00", "exit_time": "2026-12-01T12:05:00+00:00",
+            },
+        ],
+        "scalp_trades": [],
+    }), encoding="utf-8")
+
+    (tmp_path / "neon_ai_assessments.json").write_text(json.dumps([{
+        "timestamp_utc": "2026-12-04T10:46:13+00:00",
+        "diagnosis_headline": "NEON Telemetry Nominal — 67.8% WR",
+        "bleed_severity": "LOW",
+        "confidence_pct": 92,
+        "root_causes": [{"category": "FEE_EFFICIENCY", "evidence": "WR 67.8% with 13.8% fee drag", "impact": "Positive"}],
+        "symbols_to_quarantine": [],
+    }]), encoding="utf-8")
+
+    neon_aws_trades = [
+        {
+            "order_id": "N99", "symbol": "NVDAUSDT", "side": "BUY",
+            "entry_price": "140.0", "exit_price": "143.5", "notional_usd": "100",
+            "net_pnl_usd": "2.40", "commission_usd": "0.05",
+            "entry_time": "2026-12-05T14:00:00+00:00", "exit_time": "2026-12-05T15:00:00+00:00",
+        },
+        # Empty $0 AWS row -> skipped cleanly
+        {"order_id": "N00", "symbol": "SOLUSDT", "side": "BUY", "entry_price": "150", "net_pnl_usd": "0", "commission_usd": "0"},
+    ]
+
+    buf = AlphaReplayBuffer()
+    broker = RealisticPaperBroker()
+    hstats = hydrate_fleet_ledgers(buf, broker, data_dir=str(tmp_path), neon_live_trades=neon_aws_trades)
+    assert hstats["live_audit"] == 1
+    assert hstats["neon_readonly"] == 2  # NEON_ETH_1 + NVDAUSDT (both $0 rows rejected!)
+
+    recs = buf.get_records()
+    nvda = [r for r in recs if r.symbol == "NVDAUSDT"][0]
+    assert nvda.bot_id == "NEON_READONLY"
+    assert nvda.basket == "TRADFI_NEON"
+    assert nvda.strategy_archetype == "NEON_SWING"
+    assert nvda.provenance == TradeProvenance.LIVE
+
+    digest = load_fleet_knowledge_digest(str(tmp_path))
+    assert digest["neon_learnings"]["available"] is True
+    assert digest["neon_learnings"]["read_only_airgapped"] is True
+    compact = compact_knowledge_for_prompt(digest)
+    assert "neon_readonly" in compact

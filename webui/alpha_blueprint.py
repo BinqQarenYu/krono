@@ -20,6 +20,10 @@ from src.quant.alpha.alpha_runtime_worker import (
     compute_north_star_scoreboard,
 )
 from src.quant.alpha.experience_recorder import AlphaExperienceRecorder
+from src.quant.alpha.fleet_knowledge_loader import (
+    compact_knowledge_for_prompt,
+    load_fleet_knowledge_digest,
+)
 from src.quant.alpha.realistic_paper_broker import RealisticPaperBroker
 
 
@@ -44,6 +48,7 @@ class AlphaDashboardRuntime:
         root_data = data_dir or os.path.join(
             os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data"
         )
+        self.data_dir = root_data
         self.experience_recorder = AlphaExperienceRecorder(
             ledger_path=os.path.join(root_data, "alpha_experiences.jsonl"),
             darwin_daemon=darwin_daemon,
@@ -75,6 +80,7 @@ class AlphaDashboardRuntime:
             exp_delta = str(champ_manifest.oos_expectancy_pct)
 
         scoreboard = compute_north_star_scoreboard(self.arena, self.replay_buffer, self.broker)
+        fleet_learnings = load_fleet_knowledge_digest(self.data_dir)
         darwin_summary = None
         if self.darwin_daemon is not None:
             dw = self.darwin_daemon.build_dashboard_payload()
@@ -95,6 +101,7 @@ class AlphaDashboardRuntime:
             "hydration_stats": self.worker.hydration_stats,
             "last_cycle_result": self.worker.last_cycle_result,
             "north_star": scoreboard,
+            "fleet_learnings": fleet_learnings,
             "darwin_alignment": darwin_summary,
             "active_champion": champ_manifest.to_dict(),
             "prior_expectancy_pct": prior_exp,
@@ -161,6 +168,7 @@ def create_alpha_blueprint(
             "quarantined_legacy_trades": prov["quarantined_legacy_count"],
             "episode_clusters": prov["episode_cluster_count"],
             "data_hygiene": sb.get("data_hygiene", {}),
+            "fleet_learnings": compact_knowledge_for_prompt(load_fleet_knowledge_digest(rt.data_dir)),
             "graduation_stage": sb.get("stage"),
             "self_play_cycles": rt.worker.cycle_count,
             "training_paused": rt.arena.training_paused,
