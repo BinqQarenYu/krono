@@ -83,7 +83,9 @@ class QuantBotOrchestrator:
         enable_volume_profile_veto: bool = True,
         require_neural_model: bool = True,
         tiger_scout_bridge: Optional[TigerScoutBridge] = None,
-        enable_tiger_scout: bool = True
+        enable_tiger_scout: bool = True,
+        darwin_router: Optional[Any] = None,
+        experience_recorder: Optional[Any] = None
     ):
         self.symbols_config = symbols_config or TOP_10_SYMBOLS
         self.risk_config = risk_config or DEFAULT_RISK_CONFIG
@@ -93,6 +95,8 @@ class QuantBotOrchestrator:
         self.require_neural_model = require_neural_model
         self.enable_tiger_scout = enable_tiger_scout
         self.tiger_scout_bridge = tiger_scout_bridge or (TigerScoutBridge() if enable_tiger_scout else None)
+        self.darwin_router = darwin_router
+        self.experience_recorder = experience_recorder
 
         # Post-Exit Quarantine / Cooldown tracker (symbol -> {expires_utc, reason, ...})
         self.symbol_cooldowns: Dict[str, Dict[str, Any]] = {}
@@ -256,6 +260,34 @@ class QuantBotOrchestrator:
                     timestamp_utc=pos.close_time_utc or current_time_utc,
                     execution_mode="PAPER"
                 ))
+                if self.experience_recorder is not None:
+                    try:
+                        from src.quant.alpha.schemas import TradeProvenance
+                        notl = max(Decimal("5"), getattr(pos, "notional_usd", Decimal("50")))
+                        net_r = (pos.realized_pnl_usd / notl).quantize(Decimal("0.0001"))
+                        entry_ms = int((pos.entry_time_utc or current_time_utc).timestamp() * 1000)
+                        exit_ms = max(entry_ms, int((pos.close_time_utc or current_time_utc).timestamp() * 1000))
+                        self.experience_recorder.seal_closed_trade(
+                            trade_key=pos.position_id,
+                            bot_id="MACRO_STORM",
+                            symbol=pos.symbol,
+                            side=pos.side,
+                            provenance=TradeProvenance.REALISTIC_PAPER,
+                            strategy_archetype="TREND",
+                            entry_price=pos.entry_price,
+                            exit_price=getattr(pos, "exit_price", None) or current_prices.get(pos.symbol, pos.entry_price),
+                            stop_loss=pos.stop_loss,
+                            take_profit=pos.take_profit,
+                            notional_usd=notl,
+                            expected_slippage_pct=Decimal("0.0006"),
+                            realized_slippage_pct=Decimal("0.0006"),
+                            fee_pct=Decimal("0.0010"),
+                            net_return_pct=net_r,
+                            entry_ts_ms=entry_ms,
+                            exit_ts_ms=exit_ms,
+                        )
+                    except Exception:
+                        pass
 
             self.sweep_temporal_exits(current_time_utc=current_time_utc, current_prices=current_prices, execution_mode="PAPER")
         elif execution_mode == "LIVE":
@@ -439,6 +471,27 @@ class QuantBotOrchestrator:
             if trajectory.proposed_side == "NEUTRAL":
                 continue
 
+            # Darwin Habitat Gate (Macro Storm -> Cell A on Macro Plane; Cell C & Warmup Shield)
+            if self.darwin_router is not None:
+                from src.quant.darwin.models import BotSpecies
+                prop_side_dw = "BUY" if trajectory.proposed_side == "LONG" else "SELL"
+                dw_dec = self.darwin_router.evaluate_habitat(
+                    symbol=symbol,
+                    bot_species=BotSpecies.MACRO_STORM,
+                    proposed_side=prop_side_dw,
+                )
+                if not dw_dec.approved:
+                    decisions[symbol] = KEVDecision(
+                        approved=False,
+                        symbol=symbol,
+                        side="NEUTRAL",
+                        veto_gate_failed="DARWIN_HABITAT_VETO",
+                        veto_reason=f"VETO: Darwin Macro Habitat blocked {symbol} ({dw_dec.cell.value}): {dw_dec.reason}",
+                        ticket=None,
+                        adversarial_notes=f"Darwin 2D Regime Shield active (x_t={dw_dec.x_t}, y_t={dw_dec.y_t}, R_drag={dw_dec.r_drag})."
+                    )
+                    continue
+
             # Directional Flip Hysteresis (Lesson #41): Veto opposite-direction entries within 30m of a loss
             # Exception: Systemic regime surge (breadth >= 70% in BULL_EXPANSION for BUY, or <= 20% in BEAR_DISTRIBUTION for SELL)
             if symbol in self.recent_directional_exits:
@@ -619,6 +672,17 @@ class QuantBotOrchestrator:
                 if pos.state != PositionState.REJECTED:
                     dispatched_trades.append(pos)
                     active_symbols.append(symbol)
+                    if self.experience_recorder is not None:
+                        try:
+                            self.experience_recorder.capture_entry_state(
+                                trade_key=pos.position_id,
+                                bot_id="MACRO_STORM",
+                                symbol=pos.symbol,
+                                side=pos.side,
+                                entry_ts_ms=int(current_time_utc.timestamp() * 1000),
+                            )
+                        except Exception:
+                            pass
                     if execution_mode == "LIVE" and decision.ticket:
                         lev = Decimal(str(decision.ticket.effective_leverage or 2))
                         used = (pos.quantity * pos.entry_price) / lev
@@ -696,4 +760,32 @@ class QuantBotOrchestrator:
                     timestamp_utc=pos.close_time_utc or now_u,
                     execution_mode="PAPER"
                 ))
+                if self.experience_recorder is not None:
+                    try:
+                        from src.quant.alpha.schemas import TradeProvenance
+                        notl = max(Decimal("5"), getattr(pos, "notional_usd", Decimal("50")))
+                        net_r = (pos.realized_pnl_usd / notl).quantize(Decimal("0.0001"))
+                        entry_ms = int((pos.entry_time_utc or now_u).timestamp() * 1000)
+                        exit_ms = max(entry_ms, int((pos.close_time_utc or now_u).timestamp() * 1000))
+                        self.experience_recorder.seal_closed_trade(
+                            trade_key=pos.position_id,
+                            bot_id="MACRO_STORM",
+                            symbol=pos.symbol,
+                            side=pos.side,
+                            provenance=TradeProvenance.REALISTIC_PAPER,
+                            strategy_archetype="TREND",
+                            entry_price=pos.entry_price,
+                            exit_price=px or pos.entry_price,
+                            stop_loss=pos.stop_loss,
+                            take_profit=pos.take_profit,
+                            notional_usd=notl,
+                            expected_slippage_pct=Decimal("0.0006"),
+                            realized_slippage_pct=Decimal("0.0006"),
+                            fee_pct=Decimal("0.0010"),
+                            net_return_pct=net_r,
+                            entry_ts_ms=entry_ms,
+                            exit_ts_ms=exit_ms,
+                        )
+                    except Exception:
+                        pass
         return expired_ids

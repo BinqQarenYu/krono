@@ -1,20 +1,19 @@
 /**
- * webui/static/js/swarm_deck.js — Interactive 6-Bot Neural Swarm Canvas & BotSwarmBridge
+ * webui/static/js/swarm_deck.js — Interactive 8-Bot Neural Swarm Canvas & BotSwarmBridge
  *
  * Features:
- * - 6-Bot Default Fleet (36 Agent Workers) including BOT-05 (NEON-5 Trend Hunter) & BOT-06 (NEON-6 Maker Arbiter).
- * - Segmented 6 | 4 | 3 fleet topology switching with balanced 3x2 / 2x2 / 1+2 spatial geometry.
+ * - 8-Bot Default Fleet (48 Agent Workers) including BOT-05 (NEON-5), BOT-06 (NEON-6), BOT-07 (HVN-ABS), & BOT-08 (KRONOS-AI).
+ * - Segmented 8 | 7 | 6 | 4 | 3 fleet topology switching with balanced constellation geometry.
  * - Upgraded Canvas HUD Nodes with 6-segment radial gate status rings, hex core geometry, and unboxed tabular PnL tags.
- * - Live NEON Telemetry Sync from /api/neon/overview & /api/neon/equity-curve for BOT-05 and BOT-06.
+ * - Live NEON Telemetry Sync from /api/neon/overview & /api/neon/equity-curve for BOT-05 and BOT-06, plus Anti-False-Hope Win Sim mode.
+ * - Live Pure Kronos-AI Telemetry Sync from /api/kronos-bot/state for BOT-08 and HVN telemetry sync for BOT-07.
  * - Click-to-Inspect (<5px movement) Slide-Over Bot Inspector Drawer with 6-gate matrix & bracket blueprints.
- * - Docked Bottom Fleet Roster bar with per-bot smooth Camera Focus lerp and individual Pause/Resume controls.
- * - Preserves drag-to-relocate bots/beacons, viewport pan/zoom, double-click reset, and WebSocket /swarm bridge.
  */
 
 (function () {
   'use strict';
 
-  // --- 1. CONFIGURATION & 6-BOT FLEET DEFINITIONS ---
+  // --- 1. CONFIGURATION & 8-BOT FLEET DEFINITIONS ---
   const WORKER_STAGES = [
     { id: 'SCAN', label: 'SCAN', color: '#f43f5e', name: 'Market Scanner' },
     { id: 'FLOW', label: 'FLOW', color: '#fb7185', name: 'Orderflow CVD' },
@@ -24,7 +23,7 @@
     { id: 'LEDGER', label: 'LEDGER', color: '#34d399', name: 'Decimal Ledger' }
   ];
 
-  const DEFAULT_BOTS_6 = [
+  const DEFAULT_BOTS_8 = [
     {
       id: 'BOT-01',
       name: 'LIGHTNING',
@@ -90,11 +89,35 @@
       pnlText: '+$25.20',
       pnlPositive: true,
       winRateText: '67.8% WR'
+    },
+    {
+      id: 'BOT-07',
+      name: 'HVN-ABS',
+      role: 'Order Flow Reversion',
+      strategyKey: 'hvn-absorption',
+      accent: '#10b981',
+      pair: 'BTC/USDT',
+      pnlText: '0% READY',
+      pnlPositive: true,
+      winRateText: '3-Gate'
+    },
+    {
+      id: 'BOT-08',
+      name: 'KRONOS-AI',
+      role: 'Pure Neural Cone',
+      strategyKey: 'kronos-ai',
+      accent: '#38bdf8',
+      pair: 'BTC/USDT',
+      pnlText: '$200.00',
+      pnlPositive: true,
+      winRateText: 'PAPER'
     }
   ];
 
-  const DEFAULT_BOTS_4 = DEFAULT_BOTS_6.slice(0, 4);
-  const DEFAULT_BOTS_3 = DEFAULT_BOTS_6.slice(0, 3);
+  const DEFAULT_BOTS_7 = DEFAULT_BOTS_8.slice(0, 7);
+  const DEFAULT_BOTS_6 = DEFAULT_BOTS_8.slice(0, 6);
+  const DEFAULT_BOTS_4 = DEFAULT_BOTS_8.slice(0, 4);
+  const DEFAULT_BOTS_3 = DEFAULT_BOTS_8.slice(0, 3);
 
   const CANDIDATE_ASSETS = ['BTC', 'ETH', 'SOL', 'BNB', 'LINK', 'AVAX', 'SUI', 'NEAR', 'RENDER', 'APT'];
 
@@ -102,7 +125,7 @@
   let canvas, ctx;
   let animFrameId = null;
   let isRunning = true;
-  let botsCount = 6;
+  let botsCount = 8;
   let simulationPace = 1.0;
   let isLiveWS = false;
   let wsSocket = null;
@@ -143,16 +166,11 @@
 
   // --- 3. FORMATTING HELPERS ---
   function fmtUsd(val, showSign) {
-    const num = Number(val || 0);
-    const sign = showSign ? (num > 0 ? '+' : num < 0 ? '-' : '') : (num < 0 ? '-' : '');
-    return `${sign}$${Math.abs(num).toFixed(2)}`;
+    return window.KronosUI ? window.KronosUI.fmtUsd(val, showSign) : `$${Number(val || 0).toFixed(2)}`;
   }
 
   function fmtPrice(val) {
-    const n = Number(val || 0);
-    if (n >= 1000) return `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-    if (n >= 1) return `$${n.toFixed(4)}`;
-    return `$${n.toFixed(6)}`;
+    return window.KronosUI ? window.KronosUI.fmtPrice(val) : `$${Number(val || 0).toFixed(4)}`;
   }
 
   function fmtPair(sym) {
@@ -178,6 +196,9 @@
       this.role = cfg.role || 'Autonomous Agent';
       this.strategyKey = cfg.strategyKey || 'standard';
       this.isNeon = this.strategyKey === 'neon-trend' || this.strategyKey === 'neon-maker';
+      this.isHvn = this.strategyKey === 'hvn-absorption' || this.id === 'BOT-07';
+      this.isKronos = this.strategyKey === 'kronos-ai' || this.id === 'BOT-08';
+      this.isGatedBot = this.isNeon || this.isHvn || this.isKronos;
       this.accent = cfg.accent || '#38bdf8';
       this.pair = cfg.pair || 'BTC/USDT';
       this.x = targetX;
@@ -187,7 +208,7 @@
       this.paused = false;
       this.radius = 23;
       this.angle = Math.random() * Math.PI * 2;
-      this.stateText = this.isNeon ? 'SYNCING' : 'HUNTING';
+      this.stateText = this.isNeon ? 'SYNCING' : this.isKronos ? 'UNLOADED' : this.isHvn ? 'STANDBY' : 'HUNTING';
       this.stateTime = 0;
       this.lockedBeaconId = null;
 
@@ -195,14 +216,14 @@
       this.pnlText = cfg.pnlText || '+$0.00';
       this.pnlPositive = cfg.pnlPositive !== false;
       this.winRateText = cfg.winRateText || '--';
-      this.convictionPct = this.isNeon ? 0 : 72;
+      this.convictionPct = this.isGatedBot ? 0 : 72;
       this.vetoReason = '';
       this.bracket = null;
       this.gates = WORKER_STAGES.map((st) => ({
         key: st.id,
         label: st.name,
-        passed: !this.isNeon,
-        detail: this.isNeon ? 'Awaiting live NEON sync...' : 'Stage nominal'
+        passed: !this.isGatedBot,
+        detail: this.isGatedBot ? 'Awaiting live telemetry sync...' : 'Stage nominal'
       }));
 
       // Initialize 6 satellite workers orbiting this bot
@@ -294,10 +315,10 @@
       // 1. Satellite workers & curved filaments
       this.workers.forEach((w, idx) => {
         const gateInfo = this.gates[idx];
-        const gateActive = this.isNeon ? Boolean(gateInfo && gateInfo.passed) : w.activePulse > 0;
+        const gateActive = this.isGatedBot ? Boolean(gateInfo && gateInfo.passed) : w.activePulse > 0;
         const nodeColor = this.paused
           ? '#64748b'
-          : this.isNeon
+          : this.isGatedBot
           ? gateActive
             ? '#22c55e'
             : '#f87171'
@@ -311,7 +332,7 @@
         ctx.strokeStyle =
           w.activePulse > 0
             ? nodeColor
-            : this.isNeon && gateActive
+            : this.isGatedBot && gateActive
             ? 'rgba(34, 197, 94, 0.24)'
             : 'rgba(148, 163, 184, 0.13)';
         ctx.lineWidth = w.activePulse > 0 ? 1.8 : 1;
@@ -373,7 +394,7 @@
         let segColor = 'rgba(148, 163, 184, 0.22)';
         if (this.paused) {
           segColor = 'rgba(100, 116, 139, 0.35)';
-        } else if (this.isNeon) {
+        } else if (this.isGatedBot) {
           segColor = g && g.passed ? '#22c55e' : 'rgba(248, 113, 113, 0.55)';
         } else {
           segColor = w && w.activePulse > 0 ? this.accent : 'rgba(52, 211, 153, 0.55)';
@@ -388,14 +409,14 @@
       }
       ctx.lineCap = 'butt';
 
-      // 4. Central Bot Hub Core (Precision Hex for NEON-5/6, Circle for Bots 1-4)
+      // 4. Central Bot Hub Core (Precision Hex for Gated Bots, Circle for Legacy Bots 1-4)
       ctx.fillStyle = 'rgba(10, 15, 25, 0.96)';
       ctx.strokeStyle = this.paused ? '#64748b' : this.accent;
       ctx.lineWidth = isSelected ? 2.4 : 1.9;
       ctx.shadowColor = this.paused ? 'transparent' : this.accent;
       ctx.shadowBlur = this.isDragged || isSelected ? 18 : 10;
 
-      if (this.isNeon) {
+      if (this.isGatedBot) {
         this.drawHexagon(ctx, this.x, this.y, this.radius);
       } else {
         ctx.beginPath();
@@ -432,19 +453,19 @@
       ctx.font = '600 8px "JetBrains Mono", monospace';
       if (this.paused) {
         ctx.fillStyle = '#f87171';
-      } else if (displayState.startsWith('FILL') || displayState.startsWith('APPROVED')) {
+      } else if (displayState.startsWith('FILL') || displayState.startsWith('APPROVED') || displayState.startsWith('QUALIFIED') || displayState.startsWith('ACTIVE')) {
         ctx.fillStyle = '#22c55e';
       } else if (displayState.startsWith('LOCK')) {
         ctx.fillStyle = '#f5c869';
-      } else if (this.isNeon) {
-        ctx.fillStyle = '#22d3ee';
+      } else if (this.isGatedBot) {
+        ctx.fillStyle = this.accent;
       } else {
         ctx.fillStyle = '#94a3b8';
       }
       ctx.fillText(displayState, this.x, this.y + 53);
 
       // Tabular PnL + Gate/WR Readout Tag (Unboxed)
-      const subTag = this.isNeon
+      const subTag = this.isGatedBot
         ? `${this.pnlText} · ${this.getPassedGateCount()}/6G`
         : `${this.pnlText} · ${this.winRateText}`;
       ctx.font = '600 8px "JetBrains Mono", monospace';
@@ -543,11 +564,20 @@
 
   // --- 6. TOPOLOGY, CONSTELLATION GEOMETRY & FLEET ROSTER ---
   function initBots(count) {
-    const validCount = count === 3 || count === 4 ? count : 6;
+    const validCount = count === 3 || count === 4 || count === 6 || count === 7 ? count : 8;
     botsCount = validCount;
     const prevPaused = new Map(bots.map((b) => [b.id, b.paused]));
 
-    const cfgList = validCount === 3 ? DEFAULT_BOTS_3 : validCount === 4 ? DEFAULT_BOTS_4 : DEFAULT_BOTS_6;
+    const cfgList =
+      validCount === 3
+        ? DEFAULT_BOTS_3
+        : validCount === 4
+        ? DEFAULT_BOTS_4
+        : validCount === 6
+        ? DEFAULT_BOTS_6
+        : validCount === 7
+        ? DEFAULT_BOTS_7
+        : DEFAULT_BOTS_8;
     bots = cfgList.map((cfg) => {
       const node = new BotNode(cfg, 0, 0);
       if (prevPaused.has(node.id)) {
@@ -573,7 +603,7 @@
   }
 
   function updateFleetControlsUI() {
-    [6, 4, 3].forEach((n) => {
+    [8, 7, 6, 4, 3].forEach((n) => {
       const btn = document.getElementById(`btnFleet${n}`);
       if (btn) btn.classList.toggle('active', botsCount === n);
     });
@@ -614,6 +644,31 @@
         { x: w * 0.72, y: h * 0.69 }
       ];
     }
+    if (count === 7) {
+      // Balanced 4 + 3 Constellation for 7 Bots (42 agent workers)
+      return [
+        { x: w * 0.14, y: h * 0.29 },
+        { x: w * 0.38, y: h * 0.29 },
+        { x: w * 0.62, y: h * 0.29 },
+        { x: w * 0.86, y: h * 0.29 },
+        { x: w * 0.23, y: h * 0.70 },
+        { x: w * 0.50, y: h * 0.70 },
+        { x: w * 0.77, y: h * 0.70 }
+      ];
+    }
+    if (count >= 8) {
+      // Balanced 4x2 Constellation for 8 Bots (48 agent workers including BOT-08 KRONOS-AI)
+      return [
+        { x: w * 0.14, y: h * 0.29 },
+        { x: w * 0.38, y: h * 0.29 },
+        { x: w * 0.62, y: h * 0.29 },
+        { x: w * 0.86, y: h * 0.29 },
+        { x: w * 0.14, y: h * 0.70 },
+        { x: w * 0.38, y: h * 0.70 },
+        { x: w * 0.62, y: h * 0.70 },
+        { x: w * 0.86, y: h * 0.70 }
+      ];
+    }
     // Balanced 3x2 Constellation for 6 Bots (with unobstructed breathing room for 36 workers)
     return [
       { x: w * 0.19, y: h * 0.29 },
@@ -635,11 +690,11 @@
         const isSelected = selectedBotId === bot.id;
         const stateLabel = bot.paused
           ? 'PAUSED'
-          : bot.stateText.startsWith('APPROVED') || bot.stateText.startsWith('FILL')
+          : bot.stateText.startsWith('APPROVED') || bot.stateText.startsWith('FILL') || bot.stateText.startsWith('QUALIFIED')
           ? 'ACTIVE'
           : bot.stateText.startsWith('LOCK')
           ? 'LOCKED'
-          : bot.isNeon
+          : bot.isGatedBot
           ? `${bot.getPassedGateCount()}/6G`
           : 'HUNTING';
 
@@ -730,7 +785,7 @@
 
     setEl(
       'inspectorWinRate',
-      bot.isNeon && bot.convictionPct > 0 ? `${bot.winRateText} · ${bot.convictionPct}%` : bot.winRateText
+      bot.isGatedBot && bot.convictionPct > 0 ? `${bot.winRateText} · ${bot.convictionPct}%` : bot.winRateText
     );
 
     const gatesTitle = document.getElementById('inspectorGatesTitle');
@@ -738,17 +793,23 @@
     const gatesList = document.getElementById('inspectorGatesList');
 
     if (gatesTitle) {
-      gatesTitle.textContent = bot.isNeon ? '6 Institutional NEON Gates' : '6 Satellite Worker Stages';
+      gatesTitle.textContent = bot.isNeon
+        ? '6 Institutional NEON Gates'
+        : bot.isKronos
+        ? '6 Pure Kronos Pipeline Stages'
+        : bot.isHvn
+        ? '6 HVN-ABS Pipeline Stages'
+        : '6 Satellite Worker Stages';
     }
     if (gatesSummary) {
-      gatesSummary.textContent = bot.isNeon ? `${bot.getPassedGateCount()} / 6 Passed` : bot.paused ? 'Paused' : '6 / 6 Active';
+      gatesSummary.textContent = bot.isGatedBot ? `${bot.getPassedGateCount()} / 6 Passed` : bot.paused ? 'Paused' : '6 / 6 Active';
     }
 
     if (gatesList) {
       gatesList.innerHTML = bot.gates
         .map((g) => {
           const stCls = bot.paused ? 'idle' : g.passed ? 'pass' : 'fail';
-          const stTxt = bot.paused ? 'PAUSED' : bot.isNeon ? (g.passed ? 'PASS' : 'GATED') : 'ACTIVE';
+          const stTxt = bot.paused ? 'PAUSED' : bot.isGatedBot ? (g.passed ? 'PASS' : 'GATED') : 'ACTIVE';
           return `<div class="inspector-gate-row">
             <div class="inspector-gate-left">
               <span class="inspector-gate-name">${g.label}</span>
@@ -760,7 +821,7 @@
         .join('');
     }
 
-    // Active Exact-Decimal Bracket Blueprint (when present on NEON-5 / NEON-6)
+    // Active Exact-Decimal Bracket Blueprint (when present on NEON-5 / NEON-6 / HVN-ABS / KRONOS-AI)
     const bracketBox = document.getElementById('inspectorBracketBox');
     const bracketSide = document.getElementById('inspectorBracketSide');
     const bracketGrid = document.getElementById('inspectorBracketGrid');
@@ -791,8 +852,27 @@
 
     const openNeonBtn = document.getElementById('btnInspectorOpenNeon');
     const syncNeonBtn = document.getElementById('btnInspectorSyncNeon');
-    if (openNeonBtn) openNeonBtn.style.display = bot.isNeon ? 'inline-flex' : 'none';
-    if (syncNeonBtn) syncNeonBtn.style.display = bot.isNeon ? 'inline-flex' : 'none';
+    if (openNeonBtn) {
+      openNeonBtn.style.display = 'inline-flex';
+      const idUpper = String(bot.id || '').toUpperCase();
+      const nameUpper = String(bot.name || '').toUpperCase();
+      if (bot.isNeon || idUpper.includes('NEON') || nameUpper.includes('NEON')) {
+        openNeonBtn.textContent = 'Open NEON';
+      } else if (bot.isHvn || idUpper.includes('BOT-07') || nameUpper.includes('HVN')) {
+        openNeonBtn.textContent = 'Open HVN Engine';
+      } else if (bot.isKronos || idUpper.includes('BOT-08') || nameUpper.includes('KRONOS')) {
+        openNeonBtn.textContent = 'Open Neural Forecaster';
+      } else if (idUpper.includes('SCALP') || nameUpper.includes('LIGHTNING')) {
+        openNeonBtn.textContent = 'Open Lightning';
+      } else if (idUpper.includes('TIGER') || nameUpper.includes('TIGER')) {
+        openNeonBtn.textContent = 'Open Tiger';
+      } else if (idUpper.includes('STORM') || nameUpper.includes('STORM')) {
+        openNeonBtn.textContent = 'Open Storm';
+      } else {
+        openNeonBtn.textContent = 'Open Macro';
+      }
+    }
+    if (syncNeonBtn) syncNeonBtn.style.display = 'inline-flex';
   }
 
   function focusBot(botId) {
@@ -920,28 +1000,82 @@
     const b6 = bots.find((b) => b.id === 'BOT-06');
     const n5 = sim.bots.neon5;
     const n6 = sim.bots.neon6;
+    const afh = sim.anti_false_hope || {};
+    const grade = afh.honesty_grade || (sim.fleet_summary && sim.fleet_summary.net_pnl_usd > 0 ? 'MARGINAL_FRICTION_BOUND' : 'NEGATIVE_EXPECTANCY_TRAP');
+    const fmtSignedPct = (v) => {
+      const num = Number(v || 0);
+      return `${num >= 0 ? '+' : ''}${num.toFixed(2)}%`;
+    };
     const trades = Array.isArray(sim.recent_trades) ? sim.recent_trades : [];
     const last5 = trades.find((t) => t.bot_id === 'BOT-05') || trades[0] || null;
     const last6 = trades.find((t) => t.bot_id === 'BOT-06') || trades[1] || last5;
 
-    const buildWinGates = (botStats, tradeSample) => [
-      { key: 'SESSION', label: 'SESSION_GATE', passed: true, detail: 'Prime UTC Alpha Liquidity Window (Active)' },
-      { key: 'UNIVERSE', label: 'TIER1_UNIVERSE', passed: true, detail: `${tradeSample ? tradeSample.symbol : 'BTCUSDT'} Tier-1 Core` },
-      { key: 'REGIME', label: 'REGIME_TREND', passed: true, detail: `${sim.fleet_summary.active_regime} · PF ${botStats.profit_factor}x` },
-      { key: 'ADX', label: 'ADX_STRENGTH', passed: true, detail: `Avg ${botStats.avg_r_multiple}R · ${botStats.longest_win_streak}W streak` },
-      { key: 'EXTENSION', label: 'ANTI_CHASE', passed: true, detail: `Max DD -${botStats.max_drawdown_pct}% (Bounded)` },
-      { key: 'FEE_HURDLE', label: 'MAKER_2BPS', passed: true, detail: `Saved ${fmtUsd(botStats.maker_fee_savings_usd, false)} vs taker` }
-    ];
+    const buildWinGates = (botStats, tradeSample) => {
+      const pfOk = Number(botStats.profit_factor || 0) >= 1.05;
+      const netOk = Number(botStats.net_pnl_usd || 0) > 0;
+      const ddOk = Number(botStats.max_drawdown_pct || 0) <= 15.0;
+      const edgeMargin = Number(afh.edge_margin_pp || 0);
+      const feeDragPct = Number(botStats.fee_drag_pct || sim.fleet_summary.fee_drag_pct || 0);
+      const feeHurdleOk = netOk && edgeMargin >= 0;
+      return [
+        { key: 'SESSION', label: 'SESSION_GATE', passed: true, detail: 'Prime UTC Alpha Liquidity Window (Active)' },
+        { key: 'UNIVERSE', label: 'TIER1_UNIVERSE', passed: true, detail: `${tradeSample ? tradeSample.symbol : 'BTCUSDT'} Tier-1 Core` },
+        {
+          key: 'REGIME',
+          label: 'EXPECTANCY_AUDIT',
+          passed: pfOk && netOk,
+          detail: `${grade} · PF ${botStats.profit_factor}x (${fmtSignedPct(botStats.return_pct)})`
+        },
+        {
+          key: 'ADX',
+          label: 'BREAKEVEN_WR',
+          passed: edgeMargin >= 0,
+          detail: `WR ${botStats.win_rate_pct}% vs ${afh.breakeven_win_rate_pct ?? 53}% BE (${edgeMargin >= 0 ? '+' : ''}${edgeMargin.toFixed(1)}pp)`
+        },
+        { key: 'EXTENSION', label: 'DRAWDOWN_GUARD', passed: ddOk, detail: `Max DD -${botStats.max_drawdown_pct}% (Cap 15%)` },
+        {
+          key: 'FEE_HURDLE',
+          label: 'VIP0_FRICTION',
+          passed: feeHurdleOk,
+          detail: feeHurdleOk
+            ? `Cleared VIP0 friction (${feeDragPct}% drag)`
+            : `VIP0 Fee+Slip+Fund Drag (${feeDragPct}% drag · p=${afh.p_value_one_sided ?? 0.5})`
+        }
+      ];
+    };
+
+    const computeBotConviction = (botStats, gates) => {
+      const passedCount = gates.filter((g) => g.passed).length;
+      const basePct = Math.round((passedCount / gates.length) * 100);
+      if (grade === 'VERIFIED_EDGE') return Math.min(92, Math.max(74, basePct));
+      if (grade === 'MARGINAL_FRICTION_BOUND') return Math.min(72, Math.max(54, basePct));
+      if (grade === 'NO_PROVEN_EDGE') return Math.min(52, Math.max(38, basePct - 15));
+      return Math.min(42, Math.max(24, basePct - 25));
+    };
+
+    const computeBotVerdictLabel = (botStats) => {
+      if (grade === 'NEGATIVE_EXPECTANCY_TRAP' || Number(botStats.net_pnl_usd || 0) < 0) {
+        return `FRICTION TRAP · ${fmtSignedPct(botStats.return_pct)}`;
+      }
+      if (grade === 'NO_PROVEN_EDGE') {
+        return `UNPROVEN · ${fmtSignedPct(botStats.return_pct)}`;
+      }
+      if (grade === 'MARGINAL_FRICTION_BOUND') {
+        return `MARGINAL · ${fmtSignedPct(botStats.return_pct)}`;
+      }
+      return `VERIFIED · ${fmtSignedPct(botStats.return_pct)}`;
+    };
 
     if (b5 && n5) {
+      const gates5 = buildWinGates(n5, last5);
       b5.pair = fmtPair(last5 ? last5.symbol : 'BTCUSDT');
-      b5.role = `Trend Hunter · WIN SIM (+${n5.return_pct}%)`;
+      b5.role = `Trend Hunter · SIM (${fmtSignedPct(n5.return_pct)})`;
       b5.pnlText = fmtUsd(n5.net_pnl_usd, true);
       b5.pnlPositive = n5.net_pnl_usd >= 0;
       b5.winRateText = `${n5.win_rate_pct}% WR`;
-      b5.convictionPct = 94;
-      b5.gates = buildWinGates(n5, last5);
-      b5.stateText = `APPROVED · +${n5.return_pct}%`;
+      b5.gates = gates5;
+      b5.convictionPct = computeBotConviction(n5, gates5);
+      b5.stateText = computeBotVerdictLabel(n5);
       if (last5) {
         const entry = Number(last5.entry_price || 90000);
         const exit = Number(last5.exit_price || entry * 1.02);
@@ -955,20 +1089,21 @@
           take_profit: exit
         };
       }
-      b5.workers.forEach((w) => {
-        w.activePulse = 1.0;
+      b5.workers.forEach((w, idx) => {
+        w.activePulse = gates5[idx] && gates5[idx].passed ? 0.9 : 0.25;
       });
     }
 
     if (b6 && n6) {
+      const gates6 = buildWinGates(n6, last6);
       b6.pair = fmtPair(last6 ? last6.symbol : 'ETHUSDT');
-      b6.role = `Maker Arbiter · WIN SIM (+${n6.return_pct}%)`;
+      b6.role = `Maker Arbiter · SIM (${fmtSignedPct(n6.return_pct)})`;
       b6.pnlText = fmtUsd(n6.net_pnl_usd, true);
       b6.pnlPositive = n6.net_pnl_usd >= 0;
       b6.winRateText = `${n6.win_rate_pct}% WR`;
-      b6.convictionPct = 96;
-      b6.gates = buildWinGates(n6, last6);
-      b6.stateText = `APPROVED · +${n6.return_pct}%`;
+      b6.gates = gates6;
+      b6.convictionPct = computeBotConviction(n6, gates6);
+      b6.stateText = computeBotVerdictLabel(n6);
       if (last6) {
         const entry = Number(last6.entry_price || 3200);
         const exit = Number(last6.exit_price || entry * 1.018);
@@ -982,15 +1117,16 @@
           take_profit: exit
         };
       }
-      b6.workers.forEach((w) => {
-        w.activePulse = 1.0;
+      b6.workers.forEach((w, idx) => {
+        w.activePulse = gates6[idx] && gates6[idx].passed ? 0.9 : 0.25;
       });
     }
 
     const labelEl = document.getElementById('swarmNeonSyncLabel');
     if (labelEl) {
       labelEl.classList.remove('standby');
-      labelEl.textContent = `NEON WIN SIM · ${fmtUsd(sim.fleet_summary.net_pnl_usd, true)} (+${sim.fleet_summary.return_pct}%) · ${sim.monte_carlo.win_probability_pct}% P(Win)`;
+      const shortGrade = grade.replace(/_/g, ' ');
+      labelEl.textContent = `NEON SIM (${shortGrade}) · ${fmtUsd(sim.fleet_summary.net_pnl_usd, true)} (${fmtSignedPct(sim.fleet_summary.return_pct)}) · ${sim.monte_carlo.win_probability_pct}% P(Win)`;
     }
 
     renderFleetRoster();
@@ -1107,6 +1243,237 @@
     }
   }
 
+  async function syncHvnTelemetry() {
+    const bot7 = bots.find((b) => b.id === 'BOT-07' || b.isHvn);
+    if (!bot7) return;
+    try {
+      const res = await fetch('/api/hvn-absorption/status');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data || !data.success || !data.telemetry) return;
+
+      const t = data.telemetry;
+      const r = t.readiness || {};
+      const cfg = t.config || {};
+      const avgReady = Math.round(
+        (Number(r.hvn_proximity_pct || 0) +
+          Number(r.dom_wall_score_pct || 0) +
+          Number(r.footprint_absorption_pct || 0)) / 3
+      );
+
+      bot7.pair = t.symbol ? t.symbol.replace('USDT', '/USDT') : bot7.pair;
+      bot7.paused = !Boolean(t.enabled);
+      bot7.stateText = t.state || 'STANDBY';
+      const broker = data.paper && data.paper.broker ? data.paper.broker : null;
+      if (broker && Number(broker.trades_count || 0) > 0) {
+        const net = Number(broker.realized_net_pnl_usd || 0);
+        bot7.pnlText = fmtUsd(net, true);
+        bot7.pnlPositive = net >= 0;
+        bot7.winRateText = `${broker.win_rate_pct}% WR (${broker.profit_factor}x)`;
+      } else {
+        bot7.pnlText = `${avgReady}% READY`;
+        bot7.pnlPositive = t.enabled && !String(t.state || '').startsWith('PAUSED');
+      }
+      bot7.role = `Order Flow Reversion · ${cfg.preset || 'BALANCED'}${data.paper && data.paper.connected ? ' · WS LIVE' : ''}`;
+
+      const wall = t.ladder && t.ladder.active_dom_wall;
+      const sig = t.ladder && t.ladder.last_signal;
+      const abs = t.last_absorption;
+      bot7.gates = [
+        {
+          key: 'HVN',
+          label: 'Gate 1 · HVN Shelf',
+          passed: Number(r.hvn_proximity_pct || 0) >= 60,
+          detail: `Proximity ${Number(r.hvn_proximity_pct || 0).toFixed(0)}% (Z>=${cfg.hvn_z_score || 1.5})`
+        },
+        {
+          key: 'DOM',
+          label: 'Gate 2 · DOM & Anti-Spoof',
+          passed: Boolean(wall && wall.is_valid),
+          detail: wall ? wall.reason : 'Scanning resting top-N walls'
+        },
+        {
+          key: 'ABS',
+          label: 'Gate 3 · Footprint Absorp.',
+          passed: Boolean(abs && abs.is_triggered),
+          detail: abs ? abs.reason : 'Awaiting aggressive delta stall'
+        },
+        {
+          key: 'REGIME',
+          label: 'Hook · Regime Filter',
+          passed: t.state !== 'PAUSED - REGIME FILTER',
+          detail: t.state === 'PAUSED - REGIME FILTER' ? 'Paused on parabolic impulse' : 'Mean-reversion favorable'
+        },
+        {
+          key: 'RR',
+          label: 'Risk · R:R Floor',
+          passed: true,
+          detail: `Min R:R ${cfg.min_rr_ratio || '1.5'}R · Max risk ${((Number(cfg.max_risk_per_trade_pct || 0.01)) * 100).toFixed(2)}%`
+        },
+        {
+          key: 'EXEC',
+          label: 'Router · KEV & Executor',
+          passed: Boolean(t.enabled),
+          detail: t.in_position ? 'In active bracket position' : 'Armed via KEVSupremeArbiter'
+        }
+      ];
+
+      if (sig) {
+        bot7.bracket = {
+          side: sig.direction,
+          entry_price: sig.entry_price,
+          stop_loss: sig.stop_loss,
+          take_profit: sig.take_profit,
+          be_lock_price: sig.entry_price,
+          notional_usd: null
+        };
+      } else {
+        bot7.bracket = null;
+      }
+
+      if (data.validation && data.validation.passed_gate) {
+        bot7.winRateText = 'OOS PASS';
+      }
+
+      updateSwarmSummary();
+      renderFleetRoster();
+      if (selectedBotId === bot7.id) renderInspector();
+    } catch (e) {
+      // Non-fatal standby
+    }
+  }
+
+  async function syncKronosBotTelemetry() {
+    const bot8 = bots.find((b) => b.id === 'BOT-08' || b.isKronos);
+    if (!bot8) return;
+    try {
+      const res = await fetch('/api/kronos-bot/state');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data || !data.success || !data.state) return;
+
+      const st = data.state;
+      const acct = st.account || {};
+      const cal = st.calibration || {};
+      const watchlist = Array.isArray(st.watchlist) ? st.watchlist : [];
+      const activePos = Array.isArray(st.active_positions) && st.active_positions.length ? st.active_positions[0] : null;
+      const qualifiedRow = watchlist.find((r) => r.qualified) || watchlist[0] || null;
+      const anyLoaded = Boolean(st.model_status && st.model_status.any_loaded);
+
+      const activeSym = activePos ? activePos.symbol : (qualifiedRow ? qualifiedRow.symbol : 'BTCUSDT');
+      bot8.pair = fmtPair(activeSym);
+      bot8.paused = st.bot_state === 'DAILY_HALTED';
+
+      const eqNum = Number(acct.equity_usd || 200);
+      const netPnlNum = Number(cal.net_pnl_usd || 0);
+      bot8.pnlText = cal.trades_count > 0 ? fmtUsd(netPnlNum, true) : `$${eqNum.toFixed(2)}`;
+      bot8.pnlPositive = cal.trades_count > 0 ? netPnlNum >= 0 : eqNum >= 200;
+      bot8.winRateText = cal.trades_count > 0
+        ? `${cal.win_rate_pct}% WR (${cal.profit_factor}x)`
+        : (anyLoaded ? (st.auto_trade ? 'AUTO ON' : 'READY') : 'PAPER');
+
+      const modeLabel = (st.config && st.config.model_mode ? String(st.config.model_mode).toUpperCase() : 'TWO_STAGE').replace('_', '-');
+      bot8.role = `Pure Neural Cone · ${modeLabel}${st.auto_trade ? ' · AUTO' : ''}`;
+
+      if (activePos) {
+        bot8.stateText = `ACTIVE · ${activePos.direction}`;
+      } else if (qualifiedRow && qualifiedRow.qualified) {
+        bot8.stateText = `QUALIFIED · ${qualifiedRow.direction}`;
+      } else if (anyLoaded) {
+        bot8.stateText = `SCAN · ${watchlist.length} PAIRS`;
+      } else {
+        bot8.stateText = 'UNLOADED';
+      }
+
+      if (Array.isArray(qualifiedRow && qualifiedRow.gates) && qualifiedRow.gates.length === 6) {
+        bot8.gates = qualifiedRow.gates.map((g) => ({
+          key: g.name,
+          label: g.name,
+          passed: Boolean(g.passed),
+          detail: g.detail || ''
+        }));
+      } else {
+        const pDirVal = Number(qualifiedRow ? qualifiedRow.p_dir || 0 : 0);
+        const pTpVal = Number(qualifiedRow ? qualifiedRow.p_tp || 0 : 0);
+        const evVal = Number(qualifiedRow ? qualifiedRow.ev_net_pct || 0 : 0);
+        const rrVal = Number(qualifiedRow ? qualifiedRow.rr_ratio || 0 : 0);
+        bot8.gates = [
+          {
+            key: 'MODEL',
+            label: 'Model Provenance',
+            passed: anyLoaded,
+            detail: anyLoaded ? `${modeLabel} weights ready` : 'Load Kronos weights first'
+          },
+          {
+            key: 'CONSENSUS',
+            label: 'Consensus P(dir)',
+            passed: pDirVal >= Number((st.config && st.config.min_consensus) || 0.68),
+            detail: qualifiedRow ? `P(dir) ${(pDirVal * 100).toFixed(1)}% (${qualifiedRow.direction})` : 'Awaiting scan cycle'
+          },
+          {
+            key: 'EV',
+            label: 'First-Passage Net EV',
+            passed: evVal >= Number((st.config && st.config.min_net_ev_pct) || 0.005),
+            detail: qualifiedRow ? `Net EV ${(evVal * 100).toFixed(2)}% · P(TP) ${(pTpVal * 100).toFixed(0)}%` : 'Awaiting cone paths'
+          },
+          {
+            key: 'RR',
+            label: 'Bracket R:R Floor',
+            passed: rrVal >= Number((st.config && st.config.min_rr_ratio) || 1.6),
+            detail: qualifiedRow ? `Bracket R:R ${rrVal.toFixed(2)}:1` : 'Awaiting cone bracket'
+          },
+          {
+            key: 'TTL',
+            label: 'Signal Freshness TTL',
+            passed: Boolean(qualifiedRow && !qualifiedRow.stale),
+            detail: st.next_candle_close_sec ? `Next 1h close in ${st.next_candle_close_sec}s` : 'Closed 1h bar check'
+          },
+          {
+            key: 'SLOTS',
+            label: 'Paper Risk Slot',
+            passed: !bot8.paused,
+            detail: `Slots ${acct.open_slots || 0}/${acct.max_slots || 1} · Equity $${eqNum.toFixed(2)}`
+          }
+        ];
+      }
+      bot8.convictionPct = qualifiedRow ? Math.round(Number(qualifiedRow.p_dir || 0) * 100) : (anyLoaded ? 50 : 0);
+
+      if (activePos) {
+        bot8.bracket = {
+          side: activePos.direction,
+          entry_price: activePos.entry_price,
+          stop_loss: activePos.stop_loss,
+          take_profit: activePos.take_profit,
+          be_lock_price: activePos.entry_price,
+          notional_usd: activePos.notional_usd
+        };
+      } else if (qualifiedRow && qualifiedRow.qualified && Number(qualifiedRow.entry_price) > 0) {
+        bot8.bracket = {
+          side: qualifiedRow.direction,
+          entry_price: qualifiedRow.entry_price,
+          stop_loss: qualifiedRow.stop_loss,
+          take_profit: qualifiedRow.take_profit,
+          be_lock_price: qualifiedRow.entry_price,
+          notional_usd: null
+        };
+      } else {
+        bot8.bracket = null;
+      }
+
+      if (!bot8.paused && anyLoaded) {
+        bot8.workers.forEach((w, idx) => {
+          w.activePulse = bot8.gates[idx] && bot8.gates[idx].passed ? 0.75 : 0.2;
+        });
+      }
+
+      updateSwarmSummary();
+      renderFleetRoster();
+      if (selectedBotId === bot8.id) renderInspector();
+    } catch (e) {
+      // Non-fatal standby
+    }
+  }
+
   // --- 9. COORDINATE TRANSFORMATIONS & HIT TESTING ---
   function screenToWorld(sx, sy) {
     return {
@@ -1212,6 +1579,8 @@
     selectBot: selectBot,
     setBotPaused: toggleBotPaused,
     syncNeonTelemetry: syncNeonTelemetry,
+    syncHvnTelemetry: syncHvnTelemetry,
+    syncKronosBotTelemetry: syncKronosBotTelemetry,
     setNeonSimMode: setNeonSimMode,
 
     upsertBeacon: function (beaconData) {
@@ -1777,8 +2146,8 @@
     const btnResetView = document.getElementById('btnResetView');
     if (btnResetView) btnResetView.addEventListener('click', resetView);
 
-    // 2. Segmented Fleet Size Switcher (6 | 4 | 3)
-    [6, 4, 3].forEach((n) => {
+    // 2. Segmented Fleet Size Switcher (8 | 7 | 6 | 4 | 3)
+    [8, 7, 6, 4, 3].forEach((n) => {
       const btn = document.getElementById(`btnFleet${n}`);
       if (btn) {
         btn.addEventListener('click', () => initBots(n));
@@ -1863,14 +2232,35 @@
 
     const btnInspectorSyncNeon = document.getElementById('btnInspectorSyncNeon');
     if (btnInspectorSyncNeon) {
-      btnInspectorSyncNeon.addEventListener('click', () => syncNeonTelemetry());
+      btnInspectorSyncNeon.addEventListener('click', () => {
+        syncNeonTelemetry();
+        syncHvnTelemetry();
+        syncKronosBotTelemetry();
+        if (typeof window.fetchLiveStatus === 'function') {
+          window.fetchLiveStatus();
+        }
+      });
     }
 
     const btnInspectorOpenNeon = document.getElementById('btnInspectorOpenNeon');
     if (btnInspectorOpenNeon) {
       btnInspectorOpenNeon.addEventListener('click', () => {
-        if (typeof window.switchAppView === 'function') {
+        if (typeof window.switchAppView !== 'function') return;
+        const bot = bots.find((b) => b.id === selectedBotId);
+        const idUpper = String((bot && bot.id) || '').toUpperCase();
+        const nameUpper = String((bot && bot.name) || '').toUpperCase();
+        if ((bot && bot.isNeon) || idUpper.includes('NEON') || nameUpper.includes('NEON')) {
           window.switchAppView('neon');
+        } else if ((bot && bot.isKronos) || idUpper.includes('BOT-08') || nameUpper.includes('KRONOS')) {
+          window.switchAppView('forecaster');
+        } else if ((bot && bot.isHvn) || idUpper.includes('BOT-07') || nameUpper.includes('HVN')) {
+          window.switchAppView('hvn');
+        } else if (idUpper.includes('SCALP') || nameUpper.includes('LIGHTNING')) {
+          window.switchAppView('scalper');
+        } else if (idUpper.includes('TIGER') || nameUpper.includes('TIGER')) {
+          window.switchAppView('tiger');
+        } else {
+          window.switchAppView('live');
         }
       });
     }
@@ -1967,7 +2357,7 @@
     if (!canvas) return;
     ctx = canvas.getContext('2d');
 
-    initBots(6);
+    initBots(8);
     resizeCanvas();
     window.addEventListener('resize', resizeCanvas);
 
@@ -1976,7 +2366,7 @@
 
     const schemaEl = document.getElementById('schemaContent');
     if (schemaEl) {
-      schemaEl.textContent = `// 1. 6-Bot Frontend Bridge API (window.BotSwarmBridge)
+      schemaEl.textContent = `// 1. 8-Bot Frontend Bridge API (window.BotSwarmBridge)
 window.BotSwarmBridge.setTopology({
   bots: [
     { id: "BOT-01", name: "LIGHTNING", role: "Scalp Velocity", accent: "#f5c869", pair: "SOL/USDT" },
@@ -1984,28 +2374,58 @@ window.BotSwarmBridge.setTopology({
     { id: "BOT-03", name: "MACRO", role: "Regime Forecast", accent: "#c084fc", pair: "ETH/USDT" },
     { id: "BOT-04", name: "STORM", role: "Trend Momentum", accent: "#34d399", pair: "BNB/USDT" },
     { id: "BOT-05", name: "NEON-5", role: "Trend Hunter", strategyKey: "neon-trend", accent: "#22d3ee", pair: "BTC/USDT" },
-    { id: "BOT-06", name: "NEON-6", role: "Maker Arbiter", strategyKey: "neon-maker", accent: "#2dd4bf", pair: "LINK/USDT" }
+    { id: "BOT-06", name: "NEON-6", role: "Maker Arbiter", strategyKey: "neon-maker", accent: "#2dd4bf", pair: "LINK/USDT" },
+    { id: "BOT-07", name: "HVN-ABS", role: "Order Flow Reversion", strategyKey: "hvn-absorption", accent: "#10b981", pair: "BTC/USDT" },
+    { id: "BOT-08", name: "KRONOS-AI", role: "Pure Neural Cone", strategyKey: "kronos-ai", accent: "#38bdf8", pair: "BTC/USDT" }
   ]
 });
 
 // 2. Fleet & Interactive Controls
-window.BotSwarmBridge.setFleetSize(6);        // 6 | 4 | 3
-window.BotSwarmBridge.focusBot("BOT-05");     // Smooth camera focus + open Inspector
+window.BotSwarmBridge.setFleetSize(8);        // 8 | 7 | 6 | 4 | 3
+window.BotSwarmBridge.focusBot("BOT-08");     // Smooth camera focus + open Inspector
 window.BotSwarmBridge.setBotPaused("BOT-06", true);
 window.BotSwarmBridge.syncNeonTelemetry();    // Pull live 6-gate telemetry from /api/neon/overview
+window.BotSwarmBridge.syncHvnTelemetry();     // Pull live telemetry from /api/hvn-absorption/status
+window.BotSwarmBridge.syncKronosBotTelemetry(); // Pull live neural cone telemetry from /api/kronos-bot/state
 
 // 3. WebSocket JSON Envelope (/swarm)
 // { "type": "BEACON_UPSERT" | "WORKER_SIGNAL" | "TRADE_FILL" | "TOPOLOGY", "payload": { ... } }`;
     }
 
-    // Hydrate BOT-05 & BOT-06 with live NEON telemetry and refresh every 15s while visible
+    // Hydrate BOT-05, BOT-06, BOT-07 & BOT-08 with live telemetry and refresh every 15s while visible
+    if (typeof fetch === 'function') {
+      fetch('/api/bots/catalog')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((cat) => {
+          if (!cat || !Array.isArray(cat.swarm_slots)) return;
+          cat.swarm_slots.forEach((slot) => {
+            const match = bots.find((b) => b.id === slot.id);
+            if (match) {
+              if (slot.role) match.role = slot.role;
+              if (slot.accent) match.accent = slot.accent;
+            }
+          });
+        })
+        .catch(() => {});
+    }
     syncNeonTelemetry();
+    syncHvnTelemetry();
+    syncKronosBotTelemetry();
+    const syncSwarmAll = () => {
+      syncNeonTelemetry();
+      syncHvnTelemetry();
+      syncKronosBotTelemetry();
+    };
     if (neonSyncTimer) clearInterval(neonSyncTimer);
-    neonSyncTimer = setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        syncNeonTelemetry();
-      }
-    }, 15000);
+    if (window.KronosUI && window.KronosUI.registerPollTask) {
+      window.KronosUI.registerPollTask('swarm-telemetry', syncSwarmAll, 15000, { viewElId: 'view-dashboard' });
+    } else {
+      neonSyncTimer = setInterval(() => {
+        if (!document.hidden && document.visibilityState === 'visible') {
+          syncSwarmAll();
+        }
+      }, 15000);
+    }
 
     connectWebSocket();
 

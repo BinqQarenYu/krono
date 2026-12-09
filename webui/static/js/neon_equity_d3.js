@@ -104,12 +104,15 @@
         setElText('neon-eq-sum-dd', `-${s.neon_max_dd_pct}% (${ddRedLabel})`);
         setElClass('neon-eq-sum-dd', 'neon-eq-stat-val text-cyan');
 
-        setElText('neon-eq-sum-trades', `${s.total_trades} (${s.wins}W/${s.losses}L · ${s.win_rate_pct}%)`);
+        const frictionTag =
+            typeof s.total_friction_usd === 'number' ? ` · -$${Number(s.total_friction_usd).toFixed(2)} VIP0 Friction` : '';
+        setElText('neon-eq-sum-trades', `${s.total_trades} (${s.wins}W/${s.losses}L · ${s.win_rate_pct}%${frictionTag})`);
 
         const sub = document.getElementById('neon-eq-subtitle');
         if (sub) {
             const regimeText = payload.regime_mode === 'MIRRORED_BULL_STRESS' ? 'Mirrored Bull Stress Test' : 'Real Market 1h OHLCV';
-            sub.textContent = `${payload.scope_label} · ${regimeText} · ${payload.bars_plotted} aligned 1h bars · $${s.initial_equity_usd} start`;
+            const verdictText = payload.honesty_verdict ? ` · ${payload.honesty_verdict}` : '';
+            sub.textContent = `${payload.scope_label} · ${regimeText} · ${payload.bars_plotted} aligned 1h bars · $${s.initial_equity_usd} start${verdictText}`;
         }
     }
 

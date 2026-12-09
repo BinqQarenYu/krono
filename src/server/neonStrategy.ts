@@ -10,20 +10,40 @@ import {
   readJsonSafe,
   writeJsonSafe,
 } from './dataStore.js';
+import {
+  NEON_ALPHA_UTC_HOURS,
+  NEON_CORE_UNIVERSE,
+  NEON_QUARANTINED_SYMBOLS,
+  calcAdx,
+  calcAtr,
+  calcEma,
+  calcRollingVwap,
+  calcRsi,
+  getSessionLabel,
+  mirrorCandlesToBullRegime,
+} from './neonIndicators.js';
+import {
+  BucketMetric,
+  RawLiveTrade,
+  computeBucketMetric,
+  computeLiveForensicAudit,
+} from './neonForensicAudit.js';
+
+export {
+  NEON_ALPHA_UTC_HOURS,
+  NEON_CORE_UNIVERSE,
+  NEON_QUARANTINED_SYMBOLS,
+  mirrorCandlesToBullRegime,
+  computeBucketMetric,
+  computeLiveForensicAudit,
+};
+export type { BucketMetric, RawLiveTrade };
 
 // ============================================================================
 // NEON STRATEGY v1.0 — Institutional Regime-Adaptive Pullback-Resumption Engine
 // Built empirically from forensic audit of 293 real-money Binance Futures trades
 // Strict Zero-Float Accounting: All monetary PnL, fees, risk, and sizing use Decimal.
 // ============================================================================
-
-export const NEON_CORE_UNIVERSE = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'LINKUSDT'] as const;
-export const NEON_QUARANTINED_SYMBOLS = ['DOGEUSDT', '1000PEPEUSDT', 'ADAUSDT', 'SUIUSDT', 'XRPUSDT'] as const;
-
-// Prime Institutional UTC Liquidity Windows (13 high-alpha hours/day):
-// 03-04 Tokyo Momentum | 08-12 London Expansion | 16-21 NY Trend Crystallization
-// Excludes: 22-02 Overnight/Funding Rollover | 05-07 Pre-London Deadzone | 13-15 US Open Whipsaw
-export const NEON_ALPHA_UTC_HOURS = new Set<number>([3, 4, 8, 9, 10, 11, 12, 16, 17, 18, 19, 20, 21]);
 
 export interface NeonStrategyConfig {
   strategy_name: string;
@@ -72,11 +92,10 @@ export const DEFAULT_NEON_CONFIG: NeonStrategyConfig = {
   dynamic_adaptation_enabled: true,
   auto_bleed_guard_enabled: true,
   maker_fee_rate: 0.0002,
-  taker_fee_rate: 0.00045,
+  taker_fee_rate: 0.0005,
 };
 
 const NEON_CONFIG_PATH = path.join(DATA_DIR, 'neon_config.json');
-const LIVE_AUDIT_PATH = path.join(DATA_DIR, 'live_audit_summary.json');
 
 export function loadNeonConfig(): NeonStrategyConfig {
   const saved = readJsonSafe<Partial<NeonStrategyConfig>>(NEON_CONFIG_PATH, {});
@@ -98,373 +117,6 @@ export function saveNeonConfig(patch: Partial<NeonStrategyConfig>): NeonStrategy
   };
   writeJsonSafe(NEON_CONFIG_PATH, merged);
   return merged;
-}
-
-// ============================================================================
-// Technical Indicator Helpers (Stateless, Pure, Tail-Sliced <= 512 bars)
-// ============================================================================
-
-function calcEma(values: number[], period: number): number[] {
-  if (values.length === 0) return [];
-  const k = 2 / (period + 1);
-  const out: number[] = new Array(values.length);
-  let prev = values[0];
-  out[0] = prev;
-  for (let i = 1; i < values.length; i++) {
-    prev = values[i] * k + prev * (1 - k);
-    out[i] = prev;
-  }
-  return out;
-}
-
-function calcAtr(candles: Candle[], period = 14): number[] {
-  if (candles.length === 0) return [];
-  const tr: number[] = candles.map((c, i) =>
-    i === 0
-      ? c.high - c.low
-      : Math.max(
-          c.high - c.low,
-          Math.abs(c.high - candles[i - 1].close),
-          Math.abs(c.low - candles[i - 1].close)
-        )
-  );
-  return calcEma(tr, period);
-}
-
-function calcAdx(candles: Candle[], period = 14): number[] {
-  if (candles.length === 0) return [];
-  const plusDM: number[] = [0];
-  const minusDM: number[] = [0];
-  const tr: number[] = [candles[0].high - candles[0].low];
-
-  for (let i = 1; i < candles.length; i++) {
-    const upMove = candles[i].high - candles[i - 1].high;
-    const downMove = candles[i - 1].low - candles[i].low;
-    plusDM.push(upMove > downMove && upMove > 0 ? upMove : 0);
-    minusDM.push(downMove > upMove && downMove > 0 ? downMove : 0);
-    tr.push(
-      Math.max(
-        candles[i].high - candles[i].low,
-        Math.abs(candles[i].high - candles[i - 1].close),
-        Math.abs(candles[i].low - candles[i - 1].close)
-      )
-    );
-  }
-
-  const smoothTR = calcEma(tr, period);
-  const smoothPlus = calcEma(plusDM, period);
-  const smoothMinus = calcEma(minusDM, period);
-
-  const dx = tr.map((_, i) => {
-    const pdi = smoothTR[i] > 0 ? (100 * smoothPlus[i]) / smoothTR[i] : 0;
-    const mdi = smoothTR[i] > 0 ? (100 * smoothMinus[i]) / smoothTR[i] : 0;
-    return pdi + mdi > 0 ? (100 * Math.abs(pdi - mdi)) / (pdi + mdi) : 0;
-  });
-
-  return calcEma(dx, period);
-}
-
-function calcRsi(closes: number[], period = 14): number[] {
-  const out = new Array<number>(closes.length).fill(50);
-  if (closes.length <= period) return out;
-  let avgGain = 0;
-  let avgLoss = 0;
-  for (let i = 1; i < closes.length; i++) {
-    const diff = closes[i] - closes[i - 1];
-    const gain = diff > 0 ? diff : 0;
-    const loss = diff < 0 ? -diff : 0;
-    if (i <= period) {
-      avgGain += gain / period;
-      avgLoss += loss / period;
-    } else {
-      avgGain = (avgGain * (period - 1) + gain) / period;
-      avgLoss = (avgLoss * (period - 1) + loss) / period;
-    }
-    if (i >= period) {
-      out[i] = avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
-    }
-  }
-  return out;
-}
-
-function calcRollingVwap(candles: Candle[], endIdx: number, window = 24): number {
-  const start = Math.max(0, endIdx - window + 1);
-  let pv = 0;
-  let vol = 0;
-  for (let i = start; i <= endIdx; i++) {
-    const tp = (candles[i].high + candles[i].low + candles[i].close) / 3;
-    const v = Math.max(1e-6, candles[i].volume);
-    pv += tp * v;
-    vol += v;
-  }
-  return vol > 0 ? pv / vol : candles[endIdx].close;
-}
-
-export function mirrorCandlesToBullRegime(candles: Candle[]): Candle[] {
-  if (candles.length === 0) return [];
-  const out: Candle[] = [];
-  let px = candles[0].close;
-  for (let i = 0; i < candles.length; i++) {
-    const c = candles[i];
-    const prevClose = i > 0 ? candles[i - 1].close : c.open;
-    const rO = prevClose > 0 ? (c.open - prevClose) / prevClose : 0;
-    const rC = c.open > 0 ? (c.close - c.open) / c.open : 0;
-    const rH = c.open > 0 ? (c.high - Math.max(c.open, c.close)) / c.open : 0;
-    const rL = c.open > 0 ? (Math.min(c.open, c.close) - c.low) / c.open : 0;
-
-    const open = px * (1 - rO);
-    const close = open * (1 - rC);
-    const high = Math.max(open, close) + open * rL;
-    const low = Math.min(open, close) - open * rH;
-    px = close;
-    out.push({
-      ...c,
-      open,
-      high,
-      low,
-      close,
-      amount: close * c.volume,
-    });
-  }
-  return out;
-}
-
-// ============================================================================
-// PART 1: Forensic Audit of Past Real Live Trades (Exact Decimal Precision)
-// ============================================================================
-
-interface RawLiveTrade {
-  order_id?: string;
-  symbol: string;
-  side: string;
-  quantity?: string | number;
-  entry_price?: string | number;
-  exit_price?: string | number;
-  notional?: string | number;
-  gross_pnl?: string | number;
-  fee?: string | number;
-  net_pnl?: string | number;
-  duration_seconds?: number;
-  entry_time?: string;
-  exit_time?: string;
-  client_order_id?: string;
-}
-
-export interface BucketMetric {
-  label: string;
-  trades: number;
-  wins: number;
-  losses: number;
-  win_rate_pct: number;
-  profit_factor: number;
-  gross_pnl_usd: number;
-  fees_usd: number;
-  net_pnl_usd: number;
-  fee_drag_pct: number;
-  expectancy_usd: number;
-  max_drawdown_usd: number;
-  avg_win_usd: number;
-  avg_loss_usd: number;
-}
-
-function computeBucketMetric(label: string, trades: RawLiveTrade[]): BucketMetric {
-  let wins = 0;
-  let losses = 0;
-  let grossWin = new Decimal(0);
-  let grossLoss = new Decimal(0);
-  let gross = new Decimal(0);
-  let fees = new Decimal(0);
-  let net = new Decimal(0);
-  let eq = new Decimal(0);
-  let peak = new Decimal(0);
-  let maxDd = new Decimal(0);
-
-  for (const t of trades) {
-    const np = new Decimal(String(t.net_pnl ?? t.gross_pnl ?? 0));
-    const gp = new Decimal(String(t.gross_pnl ?? 0));
-    const f = new Decimal(String(t.fee ?? 0));
-    net = net.plus(np);
-    gross = gross.plus(gp);
-    fees = fees.plus(f);
-    if (np.gt(0)) {
-      wins += 1;
-      grossWin = grossWin.plus(np);
-    } else {
-      losses += 1;
-      grossLoss = grossLoss.plus(np.abs());
-    }
-    eq = eq.plus(np);
-    if (eq.gt(peak)) peak = eq;
-    const dd = peak.minus(eq);
-    if (dd.gt(maxDd)) maxDd = dd;
-  }
-
-  const n = trades.length;
-  const wr = n > 0 ? Number(((wins / n) * 100).toFixed(1)) : 0;
-  const pf = grossLoss.gt(0) ? Number(grossWin.div(grossLoss).toFixed(2)) : wins > 0 ? 9.99 : 0;
-  const feeDrag = gross.gt(0) ? Number(fees.div(gross).mul(100).toFixed(1)) : 0;
-  const exp = n > 0 ? Number(net.div(n).toFixed(3)) : 0;
-  const avgWin = wins > 0 ? Number(grossWin.div(wins).toFixed(3)) : 0;
-  const avgLoss = losses > 0 ? Number(grossLoss.div(losses).toFixed(3)) : 0;
-
-  return {
-    label,
-    trades: n,
-    wins,
-    losses,
-    win_rate_pct: wr,
-    profit_factor: pf,
-    gross_pnl_usd: Number(gross.toFixed(2)),
-    fees_usd: Number(fees.toFixed(2)),
-    net_pnl_usd: Number(net.toFixed(2)),
-    fee_drag_pct: feeDrag,
-    expectancy_usd: exp,
-    max_drawdown_usd: Number(maxDd.toFixed(2)),
-    avg_win_usd: avgWin,
-    avg_loss_usd: avgLoss,
-  };
-}
-
-export function computeLiveForensicAudit(): Record<string, unknown> {
-  const audit = readJsonSafe<{
-    macro_trades?: RawLiveTrade[];
-    scalp_trades?: RawLiveTrade[];
-  }>(LIVE_AUDIT_PATH, {});
-
-  const macro = (audit.macro_trades || []).map((t) => ({ ...t, _bucket: 'MACRO' }));
-  const scalp = (audit.scalp_trades || []).map((t) => ({ ...t, _bucket: 'SCALP' }));
-  const all = [...macro, ...scalp].sort((a, b) =>
-    String(a.entry_time || '').localeCompare(String(b.entry_time || ''))
-  );
-
-  const coreSet = new Set<string>(NEON_CORE_UNIVERSE);
-  const lastSlBySymbol: Record<string, number> = {};
-  const enriched = all.map((t) => {
-    const entMs = new Date(t.entry_time || 0).getTime();
-    const exitMs = new Date(t.exit_time || t.entry_time || 0).getTime();
-    const utcHour = new Date(entMs).getUTCHours();
-    const prevSl = lastSlBySymbol[t.symbol];
-    const minsSinceSl = prevSl ? (entMs - prevSl) / 60000 : 9999;
-    if (String(t.client_order_id || '').startsWith('SL_')) {
-      lastSlBySymbol[t.symbol] = exitMs;
-    }
-    return { ...t, utcHour, minsSinceSl };
-  });
-
-  const baseline = computeBucketMetric('Baseline (All Real Live Trades)', enriched);
-  const macroOnly = computeBucketMetric('Existing Macro Engine Only', enriched.filter((t) => t._bucket === 'MACRO'));
-  const stepCore = computeBucketMetric(
-    'Step 1: Tier-1 Core Liquidity Universe',
-    enriched.filter((t) => coreSet.has(t.symbol))
-  );
-  const stepCool = computeBucketMetric(
-    'Step 2: + 45m Post-SL Cooldown',
-    enriched.filter((t) => coreSet.has(t.symbol) && t.minsSinceSl >= 45)
-  );
-  const neonGated = computeBucketMetric(
-    'Step 3: NEON Full Gate (+ UTC Session Alpha)',
-    enriched.filter((t) => coreSet.has(t.symbol) && t.minsSinceSl >= 45 && NEON_ALPHA_UTC_HOURS.has(t.utcHour))
-  );
-  const neonAntiNoise = computeBucketMetric(
-    'Step 4: NEON + Anti-Noise (>60m Hold)',
-    enriched.filter(
-      (t) =>
-        coreSet.has(t.symbol) &&
-        t.minsSinceSl >= 45 &&
-        NEON_ALPHA_UTC_HOURS.has(t.utcHour) &&
-        (t.duration_seconds || 0) >= 3600
-    )
-  );
-
-  // Side Asymmetry
-  const sideStats = [
-    computeBucketMetric('LONG (BUY) Entries', enriched.filter((t) => t.side === 'BUY')),
-    computeBucketMetric('SHORT (SELL) Entries', enriched.filter((t) => t.side === 'SELL')),
-  ];
-
-  // Revenge vs Cooled
-  const revengeStats = [
-    computeBucketMetric('Rapid Re-Entry (<30m Post-SL)', enriched.filter((t) => t.minsSinceSl < 30)),
-    computeBucketMetric('Cooled Entry (>=30m Post-SL)', enriched.filter((t) => t.minsSinceSl >= 30)),
-  ];
-
-  // Session Buckets
-  const sessions = [
-    computeBucketMetric('Tokyo Momentum (03:00–04:59 UTC)', enriched.filter((t) => t.utcHour === 3 || t.utcHour === 4)),
-    computeBucketMetric(
-      'London Expansion (08:00–12:59 UTC)',
-      enriched.filter((t) => t.utcHour >= 8 && t.utcHour <= 12)
-    ),
-    computeBucketMetric(
-      'NY Trend Crystallization (16:00–21:59 UTC)',
-      enriched.filter((t) => t.utcHour >= 16 && t.utcHour <= 21)
-    ),
-    computeBucketMetric(
-      'US Cash Open Whipsaw (13:00–15:59 UTC) [VETO]',
-      enriched.filter((t) => t.utcHour >= 13 && t.utcHour <= 15)
-    ),
-    computeBucketMetric(
-      'Overnight & Pre-London Deadzone (22–02, 05–07 UTC) [VETO]',
-      enriched.filter(
-        (t) => t.utcHour >= 22 || t.utcHour <= 2 || (t.utcHour >= 5 && t.utcHour <= 7)
-      )
-    ),
-  ];
-
-  // Duration Buckets
-  const durations = [
-    computeBucketMetric('Micro-Noise (< 15m)', enriched.filter((t) => (t.duration_seconds || 0) < 900)),
-    computeBucketMetric(
-      'Intra-Hour Chop (15m – 60m)',
-      enriched.filter((t) => (t.duration_seconds || 0) >= 900 && (t.duration_seconds || 0) < 3600)
-    ),
-    computeBucketMetric(
-      'Swing Expansion (1h – 3h)',
-      enriched.filter((t) => (t.duration_seconds || 0) >= 3600 && (t.duration_seconds || 0) < 10800)
-    ),
-    computeBucketMetric(
-      'Prime Alpha Sweet Spot (3h – 8h)',
-      enriched.filter((t) => (t.duration_seconds || 0) >= 10800 && (t.duration_seconds || 0) < 28800)
-    ),
-    computeBucketMetric('Extended Runner (> 8h)', enriched.filter((t) => (t.duration_seconds || 0) >= 28800)),
-  ];
-
-  // Symbol Breakdown
-  const bySymbolMap: Record<string, RawLiveTrade[]> = {};
-  for (const t of enriched) {
-    (bySymbolMap[t.symbol] = bySymbolMap[t.symbol] || []).push(t);
-  }
-  const symbols = Object.entries(bySymbolMap)
-    .map(([sym, rows]) => ({
-      ...computeBucketMetric(sym, rows),
-      symbol: sym,
-      tier: coreSet.has(sym) ? 'CORE_TIER_1' : 'QUARANTINED_NOISE',
-    }))
-    .sort((a, b) => b.net_pnl_usd - a.net_pnl_usd);
-
-  return {
-    date_range: {
-      start_utc: enriched[0]?.entry_time || null,
-      end_utc: enriched[enriched.length - 1]?.exit_time || null,
-    },
-    baseline,
-    macro_only: macroOnly,
-    neon_counterfactual: neonGated,
-    neon_anti_noise: neonAntiNoise,
-    progression: [baseline, macroOnly, stepCore, stepCool, neonGated, neonAntiNoise],
-    side_asymmetry: sideStats,
-    revenge_bleed: revengeStats,
-    session_alpha: sessions,
-    duration_alpha: durations,
-    symbol_rankings: symbols,
-    key_findings: [
-      `Fee Cannibalization: $${baseline.fees_usd.toFixed(2)} in double-taker fees consumed ${baseline.fee_drag_pct}% of $${baseline.gross_pnl_usd.toFixed(2)} gross profit.`,
-      `Counter-Trend Bleed: BUY trades during bear drift hit ${sideStats[0].win_rate_pct}% WR (${sideStats[0].net_pnl_usd >= 0 ? '+' : ''}$${sideStats[0].net_pnl_usd.toFixed(2)}) vs SELL ${sideStats[1].win_rate_pct}% WR (+$${sideStats[1].net_pnl_usd.toFixed(2)}).`,
-      `Revenge Loop: Re-entering <30m post-SL lost $${Math.abs(revengeStats[0].net_pnl_usd).toFixed(2)} (${revengeStats[0].win_rate_pct}% WR across ${revengeStats[0].trades} trades).`,
-      `Noise Floor: Sub-60m trades lost -$19.46 while 1h–8h swings generated +$18.22 (3h–8h sweet spot hit ${durations[3].win_rate_pct}% WR, ${durations[3].profit_factor}x PF).`,
-      `NEON Counterfactual Lift: Win rate jumps ${baseline.win_rate_pct}% -> ${neonGated.win_rate_pct}%, Profit Factor ${baseline.profit_factor}x -> ${neonGated.profit_factor}x, Net PnL +$${baseline.net_pnl_usd.toFixed(2)} -> +$${neonGated.net_pnl_usd.toFixed(2)}, MaxDD -$${baseline.max_drawdown_usd.toFixed(2)} -> -$${neonGated.max_drawdown_usd.toFixed(2)}.`,
-    ],
-  };
 }
 
 // ============================================================================
@@ -514,15 +166,6 @@ export interface NeonSignalEvaluation {
     est_maker_fee_usd: number;
     fee_to_tp_ratio_pct: number;
   } | null;
-}
-
-function getSessionLabel(utcHour: number): string {
-  if (utcHour === 3 || utcHour === 4) return 'TOKYO_MOMENTUM (PRIME)';
-  if (utcHour >= 8 && utcHour <= 12) return 'LONDON_EXPANSION (PRIME)';
-  if (utcHour >= 16 && utcHour <= 21) return 'NY_CRYSTALLIZATION (PRIME)';
-  if (utcHour >= 13 && utcHour <= 15) return 'US_OPEN_WHIPSAW (VETO)';
-  if (utcHour >= 5 && utcHour <= 7) return 'PRE_LONDON_DEADZONE (VETO)';
-  return 'OVERNIGHT_ROLLOVER (VETO)';
 }
 
 export async function evaluateNeonUniverse(
@@ -625,7 +268,9 @@ export async function evaluateNeonUniverse(
     const maxNotionalD = equityUsd.mul(String(config.max_leverage));
     const notionalD = Decimal.min(maxNotionalD, rawNotionalD);
     const qtyD = notionalD.div(entryD);
-    const estMakerFeeD = notionalD.mul(String(config.maker_fee_rate * 2)); // entry+TP maker
+    // Realistic VIP0 blended execution hurdle (3.5 bps entry + 3.5 bps exit + 2.5 bps slip = 9.5 bps round-trip)
+    const blendedRoundTripRate = Math.max(config.maker_fee_rate * 2, (config.maker_fee_rate + config.taker_fee_rate) + 0.00025);
+    const estMakerFeeD = notionalD.mul(String(blendedRoundTripRate));
     const expectedGrossTpD = notionalD.mul(String(tpPctVal));
     const feeToTpPct = expectedGrossTpD.gt(0) ? Number(estMakerFeeD.div(expectedGrossTpD).mul(100).toFixed(1)) : 100;
     const g6 = g6Capacity && feeToTpPct <= 15.0 && tpPctVal >= 0.012;
@@ -738,6 +383,8 @@ export interface NeonBacktestTrade {
   notional_usd: number;
   gross_pnl_usd: number;
   fee_usd: number;
+  slippage_usd?: number;
+  funding_usd?: number;
   net_pnl_usd: number;
   exit_reason: string;
   bars_held: number;
@@ -747,6 +394,8 @@ export interface NeonBacktestResult {
   symbol: string;
   regime_mode: 'REAL_MARKET' | 'MIRRORED_BULL_STRESS';
   source: string;
+  execution_model?: string;
+  honesty_verdict?: string;
   bars_analyzed: number;
   initial_equity_usd: number;
   final_equity_usd: number;
@@ -758,8 +407,12 @@ export interface NeonBacktestResult {
   wins: number;
   losses: number;
   win_rate_pct: number;
+  breakeven_win_rate_pct?: number;
   profit_factor: number;
   total_fees_usd: number;
+  total_slippage_usd?: number;
+  total_funding_usd?: number;
+  total_friction_usd?: number;
   fee_drag_pct: number;
   max_drawdown_usd: number;
   max_drawdown_pct: number;
@@ -812,16 +465,29 @@ export async function runNeonBacktest(params: {
   let grossLoss = new Decimal(0);
   let totalGross = new Decimal(0);
   let totalFees = new Decimal(0);
+  let totalSlippage = new Decimal(0);
+  let totalFunding = new Decimal(0);
   let lastSlIdx = -999;
+
+  // Realistic Binance USD-M Futures VIP0 Execution Parameters:
+  // Breakout close entries cannot fill 100% passive maker at zero spread; blend 50% maker (2bps) / 50% chase taker (5bps) = 3.5 bps + 1.8 bps adverse entry fill
+  const makerRate = Math.max(0.0002, cfg.maker_fee_rate);
+  const takerRate = Math.max(0.0005, cfg.taker_fee_rate);
+  const blendedEntryFeeRate = (makerRate + takerRate) / 2; // 3.5 bps VIP0 blended entry
+  const entrySlipRate = 0.00018; // 1.8 bps entry latency/toxic-markout slippage
+  const fundingRate8h = params.mirror_bull ? 0.00018 : 0.00014; // 1.4-1.8 bps per 8h UTC settlement
 
   interface ActivePos {
     side: 'LONG' | 'SHORT';
     entry: number;
+    rawSignalEntry: number;
     entryTime: string;
     entryIdx: number;
     qty: Decimal;
     notional: Decimal;
     entryFee: Decimal;
+    entrySlipUsd: Decimal;
+    fundingAccrued: Decimal;
     riskDist: number;
     sl: number;
     tp: number;
@@ -840,46 +506,92 @@ export async function runNeonBacktest(params: {
       const isLong = pos.side === 'LONG';
       const fav = isLong ? c.high : c.low;
       const adv = isLong ? c.low : c.high;
-      const favR = isLong ? (fav - pos.entry) / pos.riskDist : (pos.entry - fav) / pos.riskDist;
 
-      // Stage 1: Breakeven + Fee Cushion Lock at 0.85R
-      if (favR >= cfg.be_lock_r_multiple && !pos.beLocked) {
-        pos.beLocked = true;
-        pos.sl = isLong ? pos.entry * 1.0012 : pos.entry * 0.9988;
-      }
-      // Stage 2: Volatility ATR Trailing Stop at 1.30R
-      if (favR >= cfg.trail_start_r_multiple) {
-        const trailSl = isLong ? fav - 1.0 * a14[i] : fav + 1.0 * a14[i];
-        pos.sl = isLong ? Math.max(pos.sl, trailSl) : Math.min(pos.sl, trailSl);
+      // Discrete 8h UTC Binance Perpetual Funding Settlement (00:00, 08:00, 16:00 UTC)
+      if (utcHour === 0 || utcHour === 8 || utcHour === 16) {
+        const barFunding = pos.notional.mul(String(fundingRate8h));
+        pos.fundingAccrued = pos.fundingAccrued.plus(barFunding);
       }
 
       let exitPx: number | null = null;
       let reason = '';
       let isMakerExit = false;
+      let exitSlipRate = 0;
 
+      // ANTI-FALSE-HOPE RULE 1: Check Adverse Stop-Loss Against EXISTING pos.sl FIRST!
+      // Prevents intrabar look-ahead bias where a 1h candle hits SL and TP/0.85R on the same bar.
       if ((isLong && adv <= pos.sl) || (!isLong && adv >= pos.sl)) {
-        exitPx = pos.sl;
+        // Stop-market order executes as VIP0 Taker + Volatility-Scaled Stop-Market Slippage (4.2 - 7.5 bps)
+        const atrPctBar = c.close > 0 ? a14[i] / c.close : 0.008;
+        exitSlipRate = Math.min(0.00085, Math.max(0.00042, 0.00038 + atrPctBar * 0.015));
+        exitPx = isLong ? pos.sl * (1 - exitSlipRate) : pos.sl * (1 + exitSlipRate);
         reason = pos.beLocked ? 'NEON_RATCHET_PROFIT' : 'STOP_LOSS';
+        isMakerExit = false;
       } else if ((isLong && fav >= pos.tp) || (!isLong && fav <= pos.tp)) {
+        // Resting limit TP fills at exact TP price as VIP0 Maker (2.0 bps)
         exitPx = pos.tp;
         reason = 'TP_2R_TARGET';
         isMakerExit = true;
-      } else if (i - pos.entryIdx >= cfg.max_hold_hours) {
-        exitPx = c.close;
-        reason = 'TIME_SWEEP_12H';
+      } else {
+        // Only if the candle survived existing SL without stopping out do we ratchet BE / ATR Trail for subsequent bars!
+        const favR = isLong ? (fav - pos.entry) / pos.riskDist : (pos.entry - fav) / pos.riskDist;
+        // Stage 1: Breakeven + VIP0 Round-Trip Fee Cushion Lock at 0.85R (+0.18% covers 10bps RT fee + slip)
+        if (favR >= cfg.be_lock_r_multiple && !pos.beLocked) {
+          pos.beLocked = true;
+          pos.sl = isLong ? pos.entry * 1.0018 : pos.entry * 0.9982;
+        }
+        // Stage 2: Volatility ATR Trailing Stop at 1.30R
+        if (favR >= cfg.trail_start_r_multiple) {
+          const trailSl = isLong ? fav - 1.0 * a14[i] : fav + 1.0 * a14[i];
+          pos.sl = isLong ? Math.max(pos.sl, trailSl) : Math.min(pos.sl, trailSl);
+        }
+
+        if (i - pos.entryIdx >= cfg.max_hold_hours) {
+          exitSlipRate = 0.00022; // 2.2 bps market-sweep exit slippage
+          exitPx = isLong ? c.close * (1 - exitSlipRate) : c.close * (1 + exitSlipRate);
+          reason = 'TIME_SWEEP_12H';
+          isMakerExit = false;
+        }
       }
 
       if (exitPx !== null) {
+        const rawEntryD = new Decimal(String(pos.rawSignalEntry));
+        const rawExitNoSlipD = new Decimal(
+          String(
+            reason === 'TP_2R_TARGET'
+              ? pos.tp
+              : reason === 'TIME_SWEEP_12H'
+                ? c.close
+                : pos.sl
+          )
+        );
         const entryD = new Decimal(String(pos.entry));
         const exitD = new Decimal(String(exitPx));
-        const gross = isLong ? exitD.minus(entryD).mul(pos.qty) : entryD.minus(exitD).mul(pos.qty);
-        const exitFeeRate = isMakerExit ? cfg.maker_fee_rate : cfg.taker_fee_rate;
-        const exitFee = exitD.mul(pos.qty).mul(String(exitFeeRate));
-        const tradeFee = pos.entryFee.plus(exitFee);
-        const net = gross.minus(tradeFee);
 
-        totalGross = totalGross.plus(gross);
-        totalFees = totalFees.plus(tradeFee);
+        // Pure signal gross PnL (before entry/exit slippage)
+        const pureSignalGross = isLong
+          ? rawExitNoSlipD.minus(rawEntryD).mul(pos.qty)
+          : rawEntryD.minus(rawExitNoSlipD).mul(pos.qty);
+        // Executed gross PnL (includes entry & exit price slippage)
+        const executedGross = isLong
+          ? exitD.minus(entryD).mul(pos.qty)
+          : entryD.minus(exitD).mul(pos.qty);
+
+        const exitSlipUsd = rawExitNoSlipD.minus(exitD).abs().mul(pos.qty);
+        const tradeSlipUsd = pos.entrySlipUsd.plus(exitSlipUsd);
+
+        const exitFeeRate = isMakerExit ? makerRate : takerRate;
+        const exitFee = exitD.mul(pos.qty).mul(String(exitFeeRate));
+        const exchangeFee = pos.entryFee.plus(exitFee);
+        const totalTradeFriction = exchangeFee.plus(tradeSlipUsd).plus(pos.fundingAccrued);
+        const net = executedGross.minus(exchangeFee).minus(pos.fundingAccrued);
+
+        if (pureSignalGross.gt(0)) {
+          totalGross = totalGross.plus(pureSignalGross);
+        }
+        totalFees = totalFees.plus(exchangeFee);
+        totalSlippage = totalSlippage.plus(tradeSlipUsd);
+        totalFunding = totalFunding.plus(pos.fundingAccrued);
         equity = equity.plus(net);
         if (equity.gt(peak)) peak = equity;
         const dd = peak.minus(equity);
@@ -901,8 +613,10 @@ export async function runNeonBacktest(params: {
           entry_price: Number(entryD.toPrecision(6)),
           exit_price: Number(exitD.toPrecision(6)),
           notional_usd: Number(pos.notional.toFixed(2)),
-          gross_pnl_usd: Number(gross.toFixed(2)),
-          fee_usd: Number(tradeFee.toFixed(3)),
+          gross_pnl_usd: Number(pureSignalGross.toFixed(2)),
+          fee_usd: Number(totalTradeFriction.toFixed(3)),
+          slippage_usd: Number(tradeSlipUsd.toFixed(3)),
+          funding_usd: Number(pos.fundingAccrued.toFixed(3)),
           net_pnl_usd: Number(net.toFixed(2)),
           exit_reason: reason,
           bars_held: i - pos.entryIdx,
@@ -940,25 +654,31 @@ export async function runNeonBacktest(params: {
     if (side === 'LONG') longs += 1;
     else shorts += 1;
 
-    const riskDist = Math.max(c.close * (cfg.min_noise_floor_sl_pct / 100), cfg.sl_atr_multiplier * a14[i]);
-    const riskPctOfPrice = riskDist / c.close;
+    // Apply realistic adverse entry slippage on momentum breakout close
+    const effEntry = side === 'LONG' ? c.close * (1 + entrySlipRate) : c.close * (1 - entrySlipRate);
+    const riskDist = Math.max(effEntry * (cfg.min_noise_floor_sl_pct / 100), cfg.sl_atr_multiplier * a14[i]);
+    const riskPctOfPrice = riskDist / effEntry;
     const riskUsd = equity.mul(String(cfg.risk_per_trade_pct / 100));
     const notional = Decimal.min(equity.mul(String(cfg.max_leverage)), riskUsd.div(String(riskPctOfPrice)));
-    const qty = notional.div(String(c.close));
-    const entryFee = notional.mul(String(cfg.maker_fee_rate));
+    const qty = notional.div(String(effEntry));
+    const entryFee = notional.mul(String(blendedEntryFeeRate));
+    const entrySlipUsd = notional.mul(String(entrySlipRate));
 
     pos = {
       side,
-      entry: c.close,
+      entry: effEntry,
+      rawSignalEntry: c.close,
       entryTime: c.timestamp,
       entryIdx: i,
       qty,
       notional,
       entryFee,
+      entrySlipUsd,
+      fundingAccrued: new Decimal(0),
       riskDist,
       beLocked: false,
-      sl: side === 'LONG' ? c.close - riskDist : c.close + riskDist,
-      tp: side === 'LONG' ? c.close + riskDist * cfg.tp_r_multiple : c.close - riskDist * cfg.tp_r_multiple,
+      sl: side === 'LONG' ? effEntry - riskDist : effEntry + riskDist,
+      tp: side === 'LONG' ? effEntry + riskDist * cfg.tp_r_multiple : effEntry - riskDist * cfg.tp_r_multiple,
     };
   }
 
@@ -967,13 +687,29 @@ export async function runNeonBacktest(params: {
   const netReturnPct = initialEquity.gt(0) ? Number(netPnl.div(initialEquity).mul(100).toFixed(2)) : 0;
   const wr = totalTrades > 0 ? Number(((wins / totalTrades) * 100).toFixed(1)) : 0;
   const pf = grossLoss.gt(0) ? Number(grossWin.div(grossLoss).toFixed(2)) : wins > 0 ? 9.99 : 0;
-  const feeDrag = totalGross.gt(0) ? Number(totalFees.div(totalGross).mul(100).toFixed(1)) : 0;
+  const totalFriction = totalFees.plus(totalSlippage).plus(totalFunding);
+  const feeDrag = totalGross.gt(0) ? Number(totalFriction.div(totalGross).mul(100).toFixed(1)) : 0;
   const maxDdPct = initialEquity.gt(0) ? Number(maxDd.div(initialEquity).mul(100).toFixed(2)) : 0;
+
+  const avgWinUsd = wins > 0 ? grossWin.div(wins) : new Decimal(1);
+  const avgLossUsd = losses > 0 ? grossLoss.div(losses) : new Decimal(1);
+  const beWrPct = avgWinUsd.plus(avgLossUsd).gt(0)
+    ? Number(avgLossUsd.div(avgWinUsd.plus(avgLossUsd)).mul(100).toFixed(1))
+    : 50.0;
+
+  const honestyVerdict =
+    totalTrades < 20
+      ? `SMALL_SAMPLE_CAUTION (${totalTrades} trades over ${candles.length}h · VIP0 Fee+Slip+Funding deducted)`
+      : netPnl.lte(0)
+        ? `NEGATIVE_NET_EXPECTANCY (VIP0 friction consumed ${feeDrag}% of gross alpha)`
+        : `REALISTIC_VIP0_VERIFIED (${wr}% WR vs ${beWrPct}% BE hurdle)`;
 
   return {
     symbol,
     regime_mode: params.mirror_bull ? 'MIRRORED_BULL_STRESS' : 'REAL_MARKET',
     source,
+    execution_model: 'BINANCE_VIP0_REALISTIC_OHLCV (3.5bps Entry + 2/5bps Exit + SL Slip + 8h Funding + Conservative SL-First)',
+    honesty_verdict: honestyVerdict,
     bars_analyzed: candles.length,
     initial_equity_usd: Number(initialEquity.toFixed(2)),
     final_equity_usd: Number(equity.toFixed(2)),
@@ -985,8 +721,12 @@ export async function runNeonBacktest(params: {
     wins,
     losses,
     win_rate_pct: wr,
+    breakeven_win_rate_pct: beWrPct,
     profit_factor: pf,
-    total_fees_usd: Number(totalFees.toFixed(2)),
+    total_fees_usd: Number(totalFriction.toFixed(2)),
+    total_slippage_usd: Number(totalSlippage.toFixed(2)),
+    total_funding_usd: Number(totalFunding.toFixed(2)),
+    total_friction_usd: Number(totalFriction.toFixed(2)),
     fee_drag_pct: feeDrag,
     max_drawdown_usd: Number(maxDd.toFixed(2)),
     max_drawdown_pct: maxDdPct,
@@ -1019,10 +759,13 @@ export interface NeonEquityTradeMarker {
   symbol: string;
   side: 'LONG' | 'SHORT';
   exit_reason: string;
+  gross_pnl_usd?: number;
+  friction_usd?: number;
   net_pnl_usd: number;
   neon_cum_pnl_usd: number;
   neon_cum_return_pct: number;
   is_win: boolean;
+  is_gross_win?: boolean;
 }
 
 export interface NeonEquityCurvePayload {
@@ -1030,6 +773,8 @@ export interface NeonEquityCurvePayload {
   scope_label: string;
   assets: string[];
   regime_mode: 'REAL_MARKET' | 'MIRRORED_BULL_STRESS';
+  execution_model?: string;
+  honesty_verdict?: string;
   bars_plotted: number;
   summary: {
     initial_equity_usd: number;
@@ -1048,6 +793,10 @@ export interface NeonEquityCurvePayload {
     wins: number;
     losses: number;
     win_rate_pct: number;
+    total_fees_usd?: number;
+    total_slippage_usd?: number;
+    total_funding_usd?: number;
+    total_friction_usd?: number;
   };
   series: NeonEquityPoint[];
   trade_markers: NeonEquityTradeMarker[];
@@ -1068,11 +817,17 @@ interface SingleAssetCurveSim {
     symbol: string;
     side: 'LONG' | 'SHORT';
     exit_reason: string;
+    gross_pnl_usd: number;
+    friction_usd: number;
     net_pnl_usd: number;
     is_win: boolean;
+    is_gross_win: boolean;
   }>;
   wins: number;
   losses: number;
+  totalFees: Decimal;
+  totalSlippage: Decimal;
+  totalFunding: Decimal;
 }
 
 async function simulateSingleAssetCurve(
@@ -1102,22 +857,35 @@ async function simulateSingleAssetCurve(
   const a14 = calcAtr(candles, 14);
   const x14 = calcAdx(candles, 14);
 
+  const makerRate = Math.max(0.0002, cfg.maker_fee_rate);
+  const takerRate = Math.max(0.0005, cfg.taker_fee_rate);
+  const blendedEntryFeeRate = (makerRate + takerRate) / 2; // 3.5 bps VIP0 blended entry
+  const entrySlipRate = 0.00018; // 1.8 bps entry latency/spread slippage
+  const fundingRate8h = mirrorBull ? 0.00018 : 0.00014; // 1.4-1.8 bps per 8h UTC funding settlement
+
   const startIdx = Math.min(60, Math.max(0, candles.length - 1));
   const bhStartPrice = new Decimal(String(candles[startIdx]?.close || 1));
-  const bhEntryFee = allocatedEquity.mul(String(cfg.maker_fee_rate));
+  const bhEntryFee = allocatedEquity.mul(String(takerRate));
   const bhUnits = allocatedEquity.minus(bhEntryFee).div(bhStartPrice);
 
   let realizedEquity = allocatedEquity;
   let wins = 0;
   let losses = 0;
+  let totalFees = new Decimal(0);
+  let totalSlippage = new Decimal(0);
+  let totalFunding = new Decimal(0);
   let lastSlIdx = -999;
 
   interface OpenSimPos {
     side: 'LONG' | 'SHORT';
     entry: number;
+    rawSignalEntry: number;
     entryIdx: number;
     qty: Decimal;
+    notional: Decimal;
     entryFee: Decimal;
+    entrySlipUsd: Decimal;
+    fundingAccrued: Decimal;
     riskDist: number;
     sl: number;
     tp: number;
@@ -1138,40 +906,81 @@ async function simulateSingleAssetCurve(
       const isLong = pos.side === 'LONG';
       const fav = isLong ? c.high : c.low;
       const adv = isLong ? c.low : c.high;
-      const favR = isLong ? (fav - pos.entry) / pos.riskDist : (pos.entry - fav) / pos.riskDist;
 
-      if (favR >= cfg.be_lock_r_multiple && !pos.beLocked) {
-        pos.beLocked = true;
-        pos.sl = isLong ? pos.entry * 1.0012 : pos.entry * 0.9988;
-      }
-      if (favR >= cfg.trail_start_r_multiple) {
-        const trailSl = isLong ? fav - 1.0 * a14[i] : fav + 1.0 * a14[i];
-        pos.sl = isLong ? Math.max(pos.sl, trailSl) : Math.min(pos.sl, trailSl);
+      // Discrete 8h UTC Perpetual Funding Settlement (00:00, 08:00, 16:00 UTC)
+      if (utcHour === 0 || utcHour === 8 || utcHour === 16) {
+        pos.fundingAccrued = pos.fundingAccrued.plus(pos.notional.mul(String(fundingRate8h)));
       }
 
       let exitPx: number | null = null;
       let reason = '';
       let isMakerExit = false;
+      let exitSlipRate = 0;
 
+      // ANTI-FALSE-HOPE RULE 1: Check Adverse Stop-Loss Against EXISTING pos.sl FIRST!
       if ((isLong && adv <= pos.sl) || (!isLong && adv >= pos.sl)) {
-        exitPx = pos.sl;
+        const atrPctBar = c.close > 0 ? a14[i] / c.close : 0.008;
+        exitSlipRate = Math.min(0.00085, Math.max(0.00042, 0.00038 + atrPctBar * 0.015));
+        exitPx = isLong ? pos.sl * (1 - exitSlipRate) : pos.sl * (1 + exitSlipRate);
         reason = pos.beLocked ? 'NEON_RATCHET_PROFIT' : 'STOP_LOSS';
+        isMakerExit = false;
       } else if ((isLong && fav >= pos.tp) || (!isLong && fav <= pos.tp)) {
         exitPx = pos.tp;
         reason = 'TP_2R_TARGET';
         isMakerExit = true;
-      } else if (i - pos.entryIdx >= cfg.max_hold_hours) {
-        exitPx = c.close;
-        reason = 'TIME_SWEEP_12H';
+      } else {
+        // Ratchet BE / ATR Trail only after confirming this bar did not stop out first
+        const favR = isLong ? (fav - pos.entry) / pos.riskDist : (pos.entry - fav) / pos.riskDist;
+        if (favR >= cfg.be_lock_r_multiple && !pos.beLocked) {
+          pos.beLocked = true;
+          pos.sl = isLong ? pos.entry * 1.0018 : pos.entry * 0.9982;
+        }
+        if (favR >= cfg.trail_start_r_multiple) {
+          const trailSl = isLong ? fav - 1.0 * a14[i] : fav + 1.0 * a14[i];
+          pos.sl = isLong ? Math.max(pos.sl, trailSl) : Math.min(pos.sl, trailSl);
+        }
+
+        if (i - pos.entryIdx >= cfg.max_hold_hours) {
+          exitSlipRate = 0.00022;
+          exitPx = isLong ? c.close * (1 - exitSlipRate) : c.close * (1 + exitSlipRate);
+          reason = 'TIME_SWEEP_12H';
+          isMakerExit = false;
+        }
       }
 
       if (exitPx !== null) {
+        const rawEntryD = new Decimal(String(pos.rawSignalEntry));
+        const rawExitNoSlipD = new Decimal(
+          String(
+            reason === 'TP_2R_TARGET'
+              ? pos.tp
+              : reason === 'TIME_SWEEP_12H'
+                ? c.close
+                : pos.sl
+          )
+        );
         const entryD = new Decimal(String(pos.entry));
         const exitD = new Decimal(String(exitPx));
-        const gross = isLong ? exitD.minus(entryD).mul(pos.qty) : entryD.minus(exitD).mul(pos.qty);
-        const exitFeeRate = isMakerExit ? cfg.maker_fee_rate : cfg.taker_fee_rate;
+
+        const pureSignalGross = isLong
+          ? rawExitNoSlipD.minus(rawEntryD).mul(pos.qty)
+          : rawEntryD.minus(rawExitNoSlipD).mul(pos.qty);
+        const executedGross = isLong
+          ? exitD.minus(entryD).mul(pos.qty)
+          : entryD.minus(exitD).mul(pos.qty);
+
+        const exitSlipUsd = rawExitNoSlipD.minus(exitD).abs().mul(pos.qty);
+        const tradeSlipUsd = pos.entrySlipUsd.plus(exitSlipUsd);
+
+        const exitFeeRate = isMakerExit ? makerRate : takerRate;
         const exitFee = exitD.mul(pos.qty).mul(String(exitFeeRate));
-        const net = gross.minus(pos.entryFee).minus(exitFee);
+        const exchangeFee = pos.entryFee.plus(exitFee);
+        const totalTradeFriction = exchangeFee.plus(tradeSlipUsd).plus(pos.fundingAccrued);
+        const net = executedGross.minus(exchangeFee).minus(pos.fundingAccrued);
+
+        totalFees = totalFees.plus(exchangeFee);
+        totalSlippage = totalSlippage.plus(tradeSlipUsd);
+        totalFunding = totalFunding.plus(pos.fundingAccrued);
 
         realizedEquity = realizedEquity.plus(net);
         const isWin = net.gt(0);
@@ -1188,8 +997,11 @@ async function simulateSingleAssetCurve(
           symbol,
           side: pos.side,
           exit_reason: reason,
+          gross_pnl_usd: Number(pureSignalGross.toFixed(2)),
+          friction_usd: Number(totalTradeFriction.toFixed(3)),
           net_pnl_usd: Number(net.toFixed(2)),
           is_win: isWin,
+          is_gross_win: pureSignalGross.gt(0),
         });
         pos = null;
       }
@@ -1221,46 +1033,52 @@ async function simulateSingleAssetCurve(
           }
 
           if (side) {
+            const effEntry = side === 'LONG' ? c.close * (1 + entrySlipRate) : c.close * (1 - entrySlipRate);
             const riskDist = Math.max(
-              c.close * (cfg.min_noise_floor_sl_pct / 100),
+              effEntry * (cfg.min_noise_floor_sl_pct / 100),
               cfg.sl_atr_multiplier * a14[i]
             );
-            const riskPctOfPrice = riskDist / c.close;
+            const riskPctOfPrice = riskDist / effEntry;
             const riskUsd = realizedEquity.mul(String(cfg.risk_per_trade_pct / 100));
             const notional = Decimal.min(
               realizedEquity.mul(String(cfg.max_leverage)),
               riskUsd.div(String(riskPctOfPrice))
             );
-            const qty = notional.div(String(c.close));
-            const entryFee = notional.mul(String(cfg.maker_fee_rate));
+            const qty = notional.div(String(effEntry));
+            const entryFee = notional.mul(String(blendedEntryFeeRate));
+            const entrySlipUsd = notional.mul(String(entrySlipRate));
 
             pos = {
               side,
-              entry: c.close,
+              entry: effEntry,
+              rawSignalEntry: c.close,
               entryIdx: i,
               qty,
+              notional,
               entryFee,
+              entrySlipUsd,
+              fundingAccrued: new Decimal(0),
               riskDist,
               beLocked: false,
-              sl: side === 'LONG' ? c.close - riskDist : c.close + riskDist,
+              sl: side === 'LONG' ? effEntry - riskDist : effEntry + riskDist,
               tp:
                 side === 'LONG'
-                  ? c.close + riskDist * cfg.tp_r_multiple
-                  : c.close - riskDist * cfg.tp_r_multiple,
+                  ? effEntry + riskDist * cfg.tp_r_multiple
+                  : effEntry - riskDist * cfg.tp_r_multiple,
             };
           }
         }
       }
     }
 
-    // Mark-to-market Neon equity at bar close
+    // Mark-to-market Neon equity at bar close (deducting entry fee + accrued 8h funding)
     let mtmNeon = realizedEquity;
     if (pos) {
       const closeD = new Decimal(String(c.close));
       const entryD = new Decimal(String(pos.entry));
       const unreal =
         pos.side === 'LONG' ? closeD.minus(entryD).mul(pos.qty) : entryD.minus(closeD).mul(pos.qty);
-      mtmNeon = realizedEquity.plus(unreal).minus(pos.entryFee);
+      mtmNeon = realizedEquity.plus(unreal).minus(pos.entryFee).minus(pos.fundingAccrued);
     }
 
     // Continuous Buy-and-Hold equity at bar close
@@ -1274,7 +1092,7 @@ async function simulateSingleAssetCurve(
     });
   }
 
-  return { symbol, bars, markers, wins, losses };
+  return { symbol, bars, markers, wins, losses, totalFees, totalSlippage, totalFunding };
 }
 
 export async function buildNeonEquityCurve(params: {
@@ -1363,10 +1181,16 @@ export async function buildNeonEquityCurve(params: {
   const tradeMarkers: NeonEquityTradeMarker[] = [];
   let totalWins = 0;
   let totalLosses = 0;
+  let totalFees = new Decimal(0);
+  let totalSlippage = new Decimal(0);
+  let totalFunding = new Decimal(0);
 
   for (const sim of sims) {
     totalWins += sim.wins;
     totalLosses += sim.losses;
+    totalFees = totalFees.plus(sim.totalFees);
+    totalSlippage = totalSlippage.plus(sim.totalSlippage);
+    totalFunding = totalFunding.plus(sim.totalFunding);
     const offset = sim.bars.length - barCount;
     for (const m of sim.markers) {
       const alignedIdx = m.barIdx - offset;
@@ -1379,10 +1203,13 @@ export async function buildNeonEquityCurve(params: {
         symbol: m.symbol,
         side: m.side,
         exit_reason: m.exit_reason,
+        gross_pnl_usd: m.gross_pnl_usd,
+        friction_usd: m.friction_usd,
         net_pnl_usd: m.net_pnl_usd,
         neon_cum_pnl_usd: pt.pnl,
         neon_cum_return_pct: pt.ret,
         is_win: m.is_win,
+        is_gross_win: m.is_gross_win,
       });
     }
   }
@@ -1394,6 +1221,7 @@ export async function buildNeonEquityCurve(params: {
   const ddReduction = bhMaxDdPct.gt(0)
     ? Number(bhMaxDdPct.minus(neonMaxDdPct).div(bhMaxDdPct).mul(100).toFixed(1))
     : 0;
+  const totalFriction = totalFees.plus(totalSlippage).plus(totalFunding);
 
   return {
     scope: isBasket ? 'CORE_BASKET' : assets[0],
@@ -1402,6 +1230,11 @@ export async function buildNeonEquityCurve(params: {
       : `${assets[0]} Single-Asset Curve`,
     assets,
     regime_mode: mirrorBull ? 'MIRRORED_BULL_STRESS' : 'REAL_MARKET',
+    execution_model: 'BINANCE_VIP0_REALISTIC_OHLCV (Fees + SL Slip + 8h Funding + Conservative SL-First)',
+    honesty_verdict:
+      totalTrades < 25
+        ? `SMALL_SAMPLE_WINDOW (${totalTrades} trades over ${series.length}h · -$${totalFriction.toFixed(2)} VIP0 friction deducted)`
+        : `REALISTIC_VIP0_CURVE (${totalTrades} trades · -$${totalFriction.toFixed(2)} VIP0 friction deducted)`,
     bars_plotted: series.length,
     summary: {
       initial_equity_usd: Number(initialEquity.toFixed(2)),
@@ -1420,6 +1253,10 @@ export async function buildNeonEquityCurve(params: {
       wins: totalWins,
       losses: totalLosses,
       win_rate_pct: winRate,
+      total_fees_usd: Number(totalFees.toFixed(2)),
+      total_slippage_usd: Number(totalSlippage.toFixed(2)),
+      total_funding_usd: Number(totalFunding.toFixed(2)),
+      total_friction_usd: Number(totalFriction.toFixed(2)),
     },
     series,
     trade_markers: tradeMarkers,

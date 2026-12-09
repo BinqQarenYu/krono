@@ -1157,11 +1157,19 @@
 
         // Recurring 2s polling
         if (!tigerPollInterval) {
-            tigerPollInterval = setInterval(() => {
-                if (typeof currentActiveView !== 'undefined' && (currentActiveView === 'tiger' || currentActiveView === 'scalper')) {
-                    fetchTigerRadarData();
-                }
-            }, 2000);
+            if (window.KronosUI && window.KronosUI.registerPollTask) {
+                tigerPollInterval = window.KronosUI.registerPollTask('tiger-radar', () => {
+                    if (typeof currentActiveView !== 'undefined' && (currentActiveView === 'tiger' || currentActiveView === 'scalper')) {
+                        fetchTigerRadarData();
+                    }
+                }, 2000);
+            } else {
+                tigerPollInterval = setInterval(() => {
+                    if (!document.hidden && typeof currentActiveView !== 'undefined' && (currentActiveView === 'tiger' || currentActiveView === 'scalper')) {
+                        fetchTigerRadarData();
+                    }
+                }, 2000);
+            }
         }
     }
 

@@ -39,8 +39,24 @@ export interface CandlestickPatternMetric extends CandlestickPatternDefinition {
   active_score: number; // Signed contribution to composite score (-100..+100)
   occurrences_512: number;
   forward_3bar_hit_rate_pct: number;
+  confidence_score: number; // 0-100 empirical confidence derived from 512-bar win rate & sample reliability
+  confidence_tier: 'HIGH' | 'MODERATE' | 'LOW' | 'NO_SAMPLE';
   avg_3bar_move_atr: number;
   avg_rel_volume: number;
+}
+
+export interface HighProbPatternAlert {
+  id: string;
+  name: string;
+  bias: CandlestickBias;
+  tier: CandlestickTier;
+  bars_ago: number;
+  hit_rate_pct: number;
+  confidence_score: number;
+  occurrences_512: number;
+  active_score: number;
+  vol_ratio: number;
+  neon_role: string;
 }
 
 export interface SymbolCandlestickSummary {
@@ -67,6 +83,7 @@ export interface SymbolCandlestickSummary {
     | 'TIGHTEN_STOP_DOJI'
     | 'NEUTRAL_PASS';
   gate_reason: string;
+  high_prob_patterns: HighProbPatternAlert[];
 }
 
 export interface CandlestickModeBenchmark {
@@ -848,19 +865,22 @@ export function analyzeSymbolCandlesticks(
         recentBodyAtr = bodyAtr;
       }
 
-      // Forward 3-bar empirical hit-rate evaluation
+      // Forward 3-bar empirical hit-rate evaluation (Anti-False-Hope: must clear 10 bps VIP0 round-trip fee+slippage hurdle)
       if (i + 3 < n) {
         evalCount += 1;
-        const fwdDiff = candles[i + 3].close - candles[i].close;
+        const entryClose = Math.max(1e-9, candles[i].close);
+        const fwdDiff = candles[i + 3].close - entryClose;
+        const fwdRetFrac = fwdDiff / entryClose;
+        const vip0FrictionHurdle = 0.0010; // 10 bps round-trip VIP0 fee + spread hurdle
         const fwdAtrMove = atr[i] > 0 ? fwdDiff / atr[i] : 0;
         if (def.bias === 'BULLISH') {
-          if (fwdDiff > 0) hits += 1;
+          if (fwdRetFrac > vip0FrictionHurdle) hits += 1;
           sumAtrMove += fwdAtrMove;
         } else if (def.bias === 'BEARISH') {
-          if (fwdDiff < 0) hits += 1;
+          if (-fwdRetFrac > vip0FrictionHurdle) hits += 1;
           sumAtrMove += -fwdAtrMove;
         } else {
-          // For indecision/compression, measure whether volatility expanded > 0.8 ATR within 3 bars
+          // For indecision/compression, measure whether volatility expanded >= 1.2 ATR within 3 bars
           const hi3 = Math.max(candles[i + 1].high, candles[i + 2].high, candles[i + 3].high);
           const lo3 = Math.min(candles[i + 1].low, candles[i + 2].low, candles[i + 3].low);
           const expAtr = atr[i] > 0 ? (hi3 - lo3) / atr[i] : 0;
@@ -913,6 +933,31 @@ export function analyzeSymbolCandlesticks(
       evalCount > 0
         ? Number(new Decimal(hits).div(evalCount).mul(100).toFixed(1))
         : 0;
+
+    // Exact-Decimal Confidence Score (0-100) anchored to 512-bar historical win rate
+    // Uses Bayesian shrinkage (k=5 neutral prior) + sample-size reliability scaling (full at >=12 hits)
+    let confidenceScore = 0;
+    let confidenceTier: CandlestickPatternMetric['confidence_tier'] = 'NO_SAMPLE';
+    if (evalCount > 0) {
+      const priorK = new Decimal(5);
+      const shrunkWr = new Decimal(hits)
+        .plus(priorK.mul('0.5'))
+        .div(new Decimal(evalCount).plus(priorK));
+      const rawWinScore = Decimal.max(
+        0,
+        Decimal.min(100, new Decimal(50).plus(shrunkWr.minus('0.5').mul(200)))
+      );
+      const reliability = Decimal.min(1, new Decimal(evalCount).div(12));
+      const confD = Decimal.max(
+        0,
+        Decimal.min(100, rawWinScore.mul(new Decimal('0.55').plus(reliability.mul('0.45'))))
+      );
+      confidenceScore = Number(confD.toFixed(1));
+      if (confidenceScore >= 70) confidenceTier = 'HIGH';
+      else if (confidenceScore >= 50) confidenceTier = 'MODERATE';
+      else confidenceTier = 'LOW';
+    }
+
     const avgAtrMove =
       evalCount > 0
         ? Number(new Decimal(String(sumAtrMove)).div(evalCount).toFixed(2))
@@ -931,6 +976,8 @@ export function analyzeSymbolCandlesticks(
       active_score: activeScore,
       occurrences_512: occurrences,
       forward_3bar_hit_rate_pct: hitRatePct,
+      confidence_score: confidenceScore,
+      confidence_tier: confidenceTier,
       avg_3bar_move_atr: avgAtrMove,
       avg_rel_volume: avgRelVol,
     });
@@ -979,6 +1026,35 @@ export function analyzeSymbolCandlesticks(
     gateReason = `Bearish candle structure (${clampedScore}) aligns with downward drift; allow Maker-first Short.`;
   }
 
+  // Identify genuinely high-probability fresh patterns on this Tier-1 asset for browser alerts
+  const highProbPatterns: HighProbPatternAlert[] = activePatterns
+    .filter((p) => {
+      if (p.bars_ago === null || p.bars_ago > 2) return false;
+      const volRatio = p.latest_vol_ratio ?? 1;
+      if (p.bias === 'INDECISION') {
+        return p.bars_ago === 0 && p.occurrences_512 >= 3 && p.forward_3bar_hit_rate_pct >= 62 && volRatio >= 1.25;
+      }
+      const hitFloorOk = p.occurrences_512 < 3 || p.forward_3bar_hit_rate_pct >= 50;
+      const strongTier1 = p.tier === 'TIER_1_CORE' && Math.abs(p.active_score) >= 20 && hitFloorOk;
+      const empiricalEdge = p.occurrences_512 >= 3 && p.forward_3bar_hit_rate_pct >= 58 && Math.abs(p.active_score) >= 12;
+      const strongComposite = Math.abs(clampedScore) >= 28 && Math.abs(p.active_score) >= 16;
+      return strongTier1 || empiricalEdge || strongComposite;
+    })
+    .slice(0, 3)
+    .map((p) => ({
+      id: p.id,
+      name: p.name,
+      bias: p.bias,
+      tier: p.tier,
+      bars_ago: p.bars_ago ?? 0,
+      hit_rate_pct: p.forward_3bar_hit_rate_pct,
+      confidence_score: p.confidence_score,
+      occurrences_512: p.occurrences_512,
+      active_score: p.active_score,
+      vol_ratio: p.latest_vol_ratio ?? 1,
+      neon_role: p.neon_role,
+    }));
+
   return {
     summary: {
       symbol,
@@ -997,6 +1073,7 @@ export function analyzeSymbolCandlesticks(
       top_pattern_bars_ago: topPat ? topPat.bars_ago : null,
       gate_action: gateAction,
       gate_reason: gateReason,
+      high_prob_patterns: highProbPatterns,
     },
     patterns,
   };

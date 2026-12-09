@@ -415,14 +415,16 @@ def evaluate_neon_universe(
     now_utc = datetime.datetime.now(datetime.timezone.utc)
     utc_hour = now_utc.hour
 
-    session_open = utc_hour in NEON_ALPHA_UTC_HOURS
+    session_gate_on = bool(cfg.get("session_gate_enabled", True))
+    session_open = (utc_hour in NEON_ALPHA_UTC_HOURS) if session_gate_on else True
     session_window = (
-        "03-04 Tokyo Momentum" if 3 <= utc_hour <= 4
+        ("24/7 Continuous (Session Gate Disabled) - " if not session_gate_on else "") +
+        ("03-04 Tokyo Momentum" if 3 <= utc_hour <= 4
         else "08-12 London Expansion" if 8 <= utc_hour <= 12
         else "16-21 NY Trend Crystallization" if 16 <= utc_hour <= 21
         else "22-02 Overnight Deadzone" if (utc_hour >= 22 or utc_hour <= 2)
         else "13-15 US Open Whipsaw" if 13 <= utc_hour <= 15
-        else "05-07 Pre-London Deadzone"
+        else "05-07 Pre-London Deadzone")
     )
 
     core_set = set(NEON_CORE_UNIVERSE)

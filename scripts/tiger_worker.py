@@ -101,13 +101,13 @@ def fetch_symbol_recent_klines(symbol: str, limit: int = 30, max_age_seconds: fl
         if (now - cached_ts) < max_age_seconds and len(cached_data) >= limit:
             return cached_data
 
-    url = f"https://fapi.binance.com/fapi/v1/klines?symbol={symbol}&interval=1m&limit={limit}"
-    req = urllib.request.Request(url, headers={"User-Agent": "Kronos-TigerScalper/1.0"})
     try:
-        with urllib.request.urlopen(req, timeout=5) as response:
-            data = json.loads(response.read().decode("utf-8"))
+        from src.quant.shared_market_cache import get_shared_klines
+        data = get_shared_klines(symbol, interval="1m", limit=limit, ttl_seconds=int(max_age_seconds), timeout=5)
+        if data:
             _KLINE_CACHE[symbol] = (now, data)
             return data
+        return _KLINE_CACHE[symbol][1] if symbol in _KLINE_CACHE else []
     except Exception as e:
         logger.warning(f"[KLINES ERROR] Failed to fetch 1m klines for {symbol}: {e}")
         if symbol in _KLINE_CACHE:
@@ -163,7 +163,18 @@ def run_aws_hygiene_check():
 def run_scan_once(cfg: TigerMasterConfig) -> None:
     """Execute a single live scan of Binance USD(S)-M Top 150 and print Hot Prey candidates."""
     logger.info("Initializing Live Tiger Sieve against Binance USD(S)-M public endpoint...")
-    scanner = TigerUniverseScanner(master_config=cfg, fetcher_func=fetch_live_binance_tickers)
+    from src.quant.darwin.live_arena_daemon import DarwinFileSnapshotRouter
+    from src.quant.alpha.experience_recorder import AlphaExperienceRecorder
+    darwin_snapshot_router = DarwinFileSnapshotRouter("data/darwin_arena_state.json")
+    alpha_recorder = AlphaExperienceRecorder(
+        ledger_path=os.path.join(PROJECT_ROOT, "data", "alpha_experiences.jsonl"),
+        darwin_daemon=darwin_snapshot_router,
+    )
+    scanner = TigerUniverseScanner(
+        master_config=cfg,
+        fetcher_func=fetch_live_binance_tickers,
+        darwin_router=darwin_snapshot_router,
+    )
     
     start_t = time.time()
     try:
@@ -211,7 +222,18 @@ def run_realtime_paper_trading(cfg: TigerMasterConfig, is_paper: bool = True, qu
     print(f"  Forensics Database: data/tiger_trades.db | Learning Rules: data/tiger_distilled_rules.json")
     print("=" * 92 + "\n")
 
-    scanner = TigerUniverseScanner(master_config=cfg, fetcher_func=fetch_live_binance_tickers)
+    from src.quant.darwin.live_arena_daemon import DarwinFileSnapshotRouter
+    from src.quant.alpha.experience_recorder import AlphaExperienceRecorder
+    darwin_snapshot_router = DarwinFileSnapshotRouter("data/darwin_arena_state.json")
+    alpha_recorder = AlphaExperienceRecorder(
+        ledger_path=os.path.join(PROJECT_ROOT, "data", "alpha_experiences.jsonl"),
+        darwin_daemon=darwin_snapshot_router,
+    )
+    scanner = TigerUniverseScanner(
+        master_config=cfg,
+        fetcher_func=fetch_live_binance_tickers,
+        darwin_router=darwin_snapshot_router,
+    )
     engine = TigerExecutionEngine(config=cfg)
     learning = TigerLearningEngine()
     capital_recycler = CapitalRecycler()
@@ -555,6 +577,29 @@ def run_realtime_paper_trading(cfg: TigerMasterConfig, is_paper: bool = True, qu
                     net_usd = pnl_bd.net_pnl_usd
                     net_is_win = pnl_bd.is_net_win
                     duration_s = int((now_utc - pos.entry_time_utc).total_seconds())
+                    try:
+                        from src.quant.alpha.schemas import TradeProvenance
+                        alpha_recorder.seal_closed_trade(
+                            trade_key=pos_id,
+                            bot_id="STALKING_TIGER",
+                            symbol=pos.symbol,
+                            side=pos.side,
+                            provenance=TradeProvenance.REALISTIC_PAPER if is_paper else TradeProvenance.LIVE,
+                            strategy_archetype="IMPULSE",
+                            entry_price=pos.entry_price,
+                            exit_price=actual_exit_price,
+                            stop_loss=pos.stop_loss,
+                            take_profit=pos.take_profit,
+                            notional_usd=notional_traded,
+                            expected_slippage_pct=Decimal("0.0008"),
+                            realized_slippage_pct=Decimal("0.0008"),
+                            fee_pct=total_fee_pct,
+                            net_return_pct=net_ret,
+                            entry_ts_ms=int(pos.entry_time_utc.timestamp() * 1000),
+                            exit_ts_ms=int(now_utc.timestamp() * 1000),
+                        )
+                    except Exception:
+                        pass
 
                     mfe_pct = Decimal("0")
                     mae_pct = Decimal("0")
@@ -820,6 +865,16 @@ def run_realtime_paper_trading(cfg: TigerMasterConfig, is_paper: bool = True, qu
                             if live_pos_id:
                                 pos_obj.position_id = live_pos_id
                             pos_last_tick_ts_ms[pos_obj.position_id] = int(now_utc.timestamp() * 1000)
+                            try:
+                                alpha_recorder.capture_entry_state(
+                                    trade_key=pos_obj.position_id,
+                                    bot_id="STALKING_TIGER",
+                                    symbol=pos_obj.symbol,
+                                    side=pos_obj.side,
+                                    entry_ts_ms=int(now_utc.timestamp() * 1000),
+                                )
+                            except Exception:
+                                pass
                         logger.info(
                             f"[TIGER POUNCE FILLED] {sig.symbol} {sig.action} filled at {fill_price:.6f} "
                             f"(Trigger: {sig.entry_trigger_price}, Slip: {entry_res.slippage_pct*10000:.1f}bps via {entry_res.fill_source} | "

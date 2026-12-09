@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KRONOS // #darwin-arena — Natural Selection &amp; 2D Regime Core</title>
+  <link rel="stylesheet" href="/static/css/darwin_arena.css" />
+</head>
+<body id="darwin-arena">
+  <header class="dw-header">
+    <div>
+      <span class="badge-iso">NEON LIVE AIR-GAPPED</span>
+      <h1>DARWIN ARENA <span class="sub">50 &rarr; 12 Natural Selection &amp; Dual-Plane 2D Regime Core</span></h1>
+    </div>
+    <div class="dw-meta">
+      <span id="dw-ws-pill" class="pill pill-cyan">WS: CONNECTING</span>
+      <span id="dw-mode-pill" class="pill pill-amber">MODE: ADVISORY</span>
+      <span id="dw-btc-pill" class="pill">BTC 1m Tide: 0.00%</span>
+      <a href="/alpha-brain" class="nav-pill-link">ALPHA Brain &rarr;</a>
+      <a href="/" class="nav-pill-link">Main Terminal &rarr;</a>
+    </div>
+  </header>
+
+  <section class="funnel-strip">
+    <div class="f-box"><label>Observation Pool</label><strong id="f-obs">0 / 50</strong></div>
+    <div class="f-box"><label>Top-12 Execution Ring</label><strong id="f-ring">0 / 12</strong></div>
+    <div class="f-box"><label>Cell A (Trend)</label><strong id="f-ca" class="c-green">0</strong></div>
+    <div class="f-box"><label>Cell B (Range)</label><strong id="f-cb" class="c-cyan">0</strong></div>
+    <div class="f-box"><label>Cell D (Impulse)</label><strong id="f-cd" class="c-amber">0</strong></div>
+    <div class="f-box"><label>Cell C (Toxic Shield)</label><strong id="f-cc" class="c-red">0</strong></div>
+    <div class="f-box"><label>Cooldown Bench (20b)</label><strong id="f-bench">0</strong></div>
+  </section>
+
+  <main class="dw-grid">
+    <!-- QUADRANT 1: Live 2D (x_t, y_t) Regime Grid -->
+    <section class="card" id="dw-q1-grid">
+      <div class="card-head">
+        <h2>1. Live 2D (x&#x209C;, y&#x209C;) Regime Grid &amp; Hysteresis Bands</h2>
+        <span id="dw-frames-tag" class="tag">Frames: 0</span>
+      </div>
+      <canvas id="regime-canvas" width="560" height="280"></canvas>
+      <div class="legend">
+        <span><i class="dot green"></i>Cell A: Trend (Macro/Apex)</span>
+        <span><i class="dot cyan"></i>Cell B: Range (HVN)</span>
+        <span><i class="dot amber"></i>Cell D: Impulse (Tiger)</span>
+        <span><i class="dot red"></i>Cell C: Toxic Chop Shield</span>
+        <span><i class="dot ring"></i>Gold Halo = Top-12 Ring</span>
+      </div>
+    </section>
+
+    <!-- QUADRANT 2: Non-NEON Bot Alignment + ALPHA Sync -->
+    <section class="card" id="dw-q2-bots">
+      <div class="card-head">
+        <h2>2. Multi-Species Bot Habitat Alignment &amp; ALPHA Feed</h2>
+        <span class="tag">Zero Cannibalization</span>
+      </div>
+      <div id="bot-matrix" class="bot-matrix"></div>
+      <div class="alpha-sync-box">
+        <div>
+          <strong>ALPHA Brain Sync Active</strong>
+          <p>Live Darwin (x&#x209C;, y&#x209C;, Cell, R_drag, Jump Ratio, BTC Tide) feeds ALPHA Brain's Policy+Value state tensor and Ask ALPHA context.</p>
+        </div>
+        <a href="/alpha-brain" class="btn btn-cyan">Open ALPHA Brain</a>
+      </div>
+    </section>
+
+    <!-- QUADRANT 3: 50 -> 12 Natural Selection Asset Table -->
+    <section class="card" id="dw-q3-table">
+      <div class="card-head">
+        <h2>3. Live 50 &rarr; 12 Natural Selection Arena Slots</h2>
+        <span class="tag">Anti-GIGO Warmup &amp; Eviction</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Symbol</th><th>Stage</th><th>Cell</th><th>x&#x209C;</th><th>y&#x209C;</th><th>EV_net</th><th>R_drag</th><th>Score S&#x1D62;</th><th>Warmup</th><th>Bot(s)</th>
+            </tr>
+          </thead>
+          <tbody id="slots-tbody">
+            <tr><td colspan="10" class="muted-cell">Waiting for zero-weight !ticker@arr frames...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- QUADRANT 4: Stream Guard, MAP-Elites Champions & Controls -->
+    <section class="card" id="dw-q4-guard">
+      <div class="card-head">
+        <h2>4. Binance Stream Guard, MAP-Elites &amp; Controls</h2>
+        <span id="dw-sg-zone" class="tag">ZONE: GREEN</span>
+      </div>
+      <div class="sg-row">
+        <div class="sg-box"><label>1m REST Weight</label><strong id="sg-weight">0 / 2400</strong></div>
+        <div class="sg-box"><label>Active WS Streams</label><strong id="sg-streams">1 / 1024</strong></div>
+        <div class="sg-box"><label>R_drag Ceiling</label><strong id="sg-rdrag">&le; 0.30</strong></div>
+      </div>
+      <div class="controls-row">
+        <button id="btn-toggle-mode" class="btn btn-amber">Switch to ENFORCE Mode</button>
+        <button id="btn-advance-bar" class="btn btn-outline">Force Bar &amp; Ring Rebalance</button>
+      </div>
+      <div id="dw-toast" class="toast"></div>
+      <h3 class="subhead">MAP-Elites Niche Champions (PC-Only)</h3>
+      <div id="champ-list" class="champ-list"></div>
+    </section>
+  </main>
+
+  <script src="/static/js/darwin_arena.js"></script>
+</body>
+</html>

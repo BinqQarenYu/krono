@@ -315,9 +315,15 @@ export async function computeNeonDynamicState(params: {
     : 0;
 
   const grossProfitD = markers
-    .filter((m) => m.net_pnl_usd > 0)
-    .reduce((acc, m) => acc.plus(new Decimal(String(m.net_pnl_usd))), new Decimal(0));
-  const estFeesD = new Decimal(markers.length).mul('0.08'); // maker 2bps conservative estimate
+    .filter((m) => (typeof m.gross_pnl_usd === 'number' ? m.gross_pnl_usd : m.net_pnl_usd) > 0)
+    .reduce(
+      (acc, m) => acc.plus(new Decimal(String(typeof m.gross_pnl_usd === 'number' ? m.gross_pnl_usd : m.net_pnl_usd))),
+      new Decimal(0)
+    );
+  const estFeesD = markers.reduce(
+    (acc, m) => acc.plus(new Decimal(String(typeof m.friction_usd === 'number' ? m.friction_usd : 0.18))),
+    new Decimal(0)
+  );
   let feeDragRatio = grossProfitD.gt(0)
     ? Number(Decimal.min(99, estFeesD.div(grossProfitD).mul(100)).toFixed(1))
     : 0;

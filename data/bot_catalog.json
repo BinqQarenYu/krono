@@ -1,0 +1,103 @@
+{
+  "version": 1,
+  "bots": [
+    {
+      "canonicalId": "MACRO",
+      "label": "BOT-01 MACRO",
+      "slot": "BOT-01",
+      "aliases": ["MACRO", "MACRO_STORM", "PAPER_BOT"],
+      "icon": "🌐",
+      "color": "#c084fc",
+      "bg": "rgba(163, 113, 247, 0.16)",
+      "border": "rgba(163, 113, 247, 0.45)",
+      "role": "Regime Forecast"
+    },
+    {
+      "canonicalId": "LIGHTNING",
+      "label": "BOT-02 LIGHTNING",
+      "slot": "BOT-02",
+      "aliases": ["LIGHTNING", "SCALP", "APEX_SCALPER", "SCALP_LIVE_AUDIT"],
+      "icon": "⚡",
+      "color": "#38bdf8",
+      "bg": "rgba(56, 189, 248, 0.16)",
+      "border": "rgba(56, 189, 248, 0.48)",
+      "role": "Scalp Velocity"
+    },
+    {
+      "canonicalId": "STALKING_TIGER",
+      "label": "BOT-03 TIGER",
+      "slot": "BOT-03",
+      "aliases": ["STALKING_TIGER", "TIGER"],
+      "icon": "🐅",
+      "color": "#f59e0b",
+      "bg": "rgba(245, 158, 11, 0.16)",
+      "border": "rgba(245, 158, 11, 0.48)",
+      "role": "Prey Radar"
+    },
+    {
+      "canonicalId": "NEON",
+      "label": "BOT-04 NEON",
+      "slot": "BOT-04",
+      "aliases": ["NEON", "NEON_READONLY", "NEON_LIVE_AUDIT"],
+      "icon": "🤖",
+      "color": "#f472b6",
+      "bg": "rgba(236, 72, 153, 0.16)",
+      "border": "rgba(236, 72, 153, 0.50)",
+      "role": "Regime Pullback"
+    },
+    {
+      "canonicalId": "CAPITAL_RECYCLER",
+      "label": "BOT-05 RECYCLER",
+      "slot": "BOT-05",
+      "aliases": ["CAPITAL_RECYCLER", "RECYCLER"],
+      "icon": "♻️",
+      "color": "#2dd4bf",
+      "bg": "rgba(45, 212, 191, 0.15)",
+      "border": "rgba(45, 212, 191, 0.45)",
+      "role": "Capital Rotation"
+    },
+    {
+      "canonicalId": "ALPHA_BRAIN",
+      "label": "BOT-06 ALPHA",
+      "slot": "BOT-06",
+      "aliases": ["ALPHA_BRAIN", "ALPHA"],
+      "icon": "🧠",
+      "color": "#34d399",
+      "bg": "rgba(52, 211, 153, 0.16)",
+      "border": "rgba(52, 211, 153, 0.48)",
+      "role": "Meta Governor"
+    },
+    {
+      "canonicalId": "HVN_ABSORPTION",
+      "label": "BOT-07 HVN-ABS",
+      "slot": "BOT-07",
+      "aliases": ["HVN_ABSORPTION", "HVN"],
+      "icon": "🧱",
+      "color": "#fb923c",
+      "bg": "rgba(251, 146, 60, 0.16)",
+      "border": "rgba(251, 146, 60, 0.48)",
+      "role": "Order Flow Reversion"
+    },
+    {
+      "canonicalId": "KRONOS_AI",
+      "label": "BOT-08 KRONOS-AI",
+      "slot": "BOT-08",
+      "aliases": ["KRONOS_AI", "PURE_KRONOS", "KRONOS"],
+      "icon": "🔮",
+      "color": "#22d3ee",
+      "bg": "rgba(34, 211, 238, 0.16)",
+      "border": "rgba(34, 211, 238, 0.50)",
+      "role": "Pure Neural Cone"
+    }
+  ],
+  "swarm_slots": [
+    { "id": "BOT-01", "name": "LIGHTNING", "role": "Scalp Velocity", "strategyKey": "lightning", "accent": "#f5c869", "pair": "SOL/USDT" },
+    { "id": "BOT-02", "name": "TIGER", "role": "Prey Radar", "strategyKey": "tiger", "accent": "#38bdf8", "pair": "BTC/USDT" },
+    { "id": "BOT-03", "name": "MACRO", "role": "Regime Forecast", "strategyKey": "macro", "accent": "#c084fc", "pair": "ETH/USDT" },
+    { "id": "BOT-04", "name": "STORM", "role": "Trend Momentum", "strategyKey": "storm", "accent": "#34d399", "pair": "BNB/USDT" },
+    { "id": "BOT-05", "name": "NEON-5", "role": "Trend Hunter", "strategyKey": "neon-trend", "accent": "#22d3ee", "pair": "BTC/USDT" },
+    { "id": "BOT-06", "name": "NEON-6", "role": "Maker Arbiter", "strategyKey": "neon-maker", "accent": "#2dd4bf", "pair": "LINK/USDT" },
+    { "id": "BOT-07", "name": "HVN-ABS", "role": "Order Flow Reversion", "strategyKey": "hvn-absorption", "accent": "#10b981", "pair": "BTC/USDT" },
+    { "id": "BOT-08", "name": "KRONOS-AI", "role": "Pure Neural Cone", "strategyKey": "kronos-ai", "accent": "#38bdf8", "pair": "BTC/USDT" }
+  ]
+}
