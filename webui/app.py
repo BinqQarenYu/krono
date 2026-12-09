@@ -76,7 +76,7 @@ except Exception as _alpha_bp_err:
 kronos_pure_bot_runner = None
 try:
     from webui.kronos_bot_blueprint import create_kronos_bot_blueprint
-    _kronos_bot_bp = create_kronos_bot_blueprint(auto_warmup=True)
+    _kronos_bot_bp = create_kronos_bot_blueprint(auto_warmup=True, experience_recorder=alpha_experience_recorder)
     app.register_blueprint(_kronos_bot_bp)
     kronos_pure_bot_runner = getattr(_kronos_bot_bp, "kronos_bot_runner", None)
 except Exception as _kronos_bot_err:

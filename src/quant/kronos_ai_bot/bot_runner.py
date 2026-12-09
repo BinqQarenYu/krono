@@ -109,9 +109,11 @@ class PureKronosBotRunner:
         registry: Optional[KronosModelRegistry] = None,
         feed: Optional[IsolatedBinanceFuturesFeed] = None,
         data_dir: Optional[str] = None,
+        experience_recorder: Optional[Any] = None,
     ):
         self.cfg = config or KronosBotConfig()
         self.data_dir = data_dir or BOT_DATA_DIR
+        self.experience_recorder = experience_recorder
         os.makedirs(self.data_dir, exist_ok=True)
         self.state_file = os.path.join(self.data_dir, "bot_state.json")
         self.audit_file = os.path.join(self.data_dir, "audit_log.jsonl")
@@ -503,6 +505,27 @@ class PureKronosBotRunner:
                 last_mark_price=str(ev.entry_price),
             )
             self.active_positions[ev.symbol] = pos
+            if self.experience_recorder is not None:
+                try:
+                    self.experience_recorder.capture_entry_state(
+                        trade_id=pos.position_id,
+                        symbol=pos.symbol,
+                        side=pos.side,
+                        entry_price=ev.entry_price,
+                        stop_loss=ev.stop_loss,
+                        take_profit=ev.take_profit,
+                        bot_source="PURE_KRONOS_AI",
+                        extra_features={
+                            "p_dir": str(ev.p_dir),
+                            "p_tp_predicted": pos.p_tp_predicted,
+                            "ev_net_predicted_pct": pos.ev_net_predicted_pct,
+                            "rr_ratio": str(ev.rr_ratio),
+                            "dispersion_ratio": str(ev.dispersion_ratio),
+                            "model_ids": list(ev.model_ids),
+                        },
+                    )
+                except Exception as rec_err:
+                    logger.debug("Alpha experience entry capture skipped: %s", rec_err)
             self._record_event(
                 "PAPER_ENTRY",
                 f"[{source}] Opened {pos.direction} {pos.symbol} @ {pos.entry_price} | SL {pos.stop_loss} | TP {pos.take_profit} | Notional ${pos.notional_usd}",
@@ -566,6 +589,18 @@ class PureKronosBotRunner:
                 equity_after_usd=str(self.equity_usd),
             )
             self.closed_trades.append(closed)
+            if self.experience_recorder is not None:
+                try:
+                    self.experience_recorder.seal_closed_trade(
+                        trade_id=pos.position_id,
+                        exit_price=exit_price,
+                        exit_reason=exit_reason,
+                        net_pnl_usd=net_pnl,
+                        net_return_pct=net_ret_pct,
+                        fees_usd=cost_usd,
+                    )
+                except Exception as rec_err:
+                    logger.debug("Alpha experience exit seal skipped: %s", rec_err)
             self._record_event(
                 "PAPER_EXIT",
                 f"Closed {pos.direction} {pos.symbol} [{exit_reason}] @ {exit_price} | Net PnL ${net_pnl:+} | Equity ${self.equity_usd}",

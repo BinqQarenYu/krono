@@ -24,9 +24,10 @@ from src.quant.kronos_ai_bot.models import KronosSignalPacket, d
 def create_kronos_bot_blueprint(
     runner: PureKronosBotRunner | None = None,
     auto_warmup: bool = False,
+    experience_recorder: object | None = None,
 ) -> Blueprint:
     bp = Blueprint("kronos_pure_ai_bot", __name__)
-    bot = runner or PureKronosBotRunner()
+    bot = runner or PureKronosBotRunner(experience_recorder=experience_recorder)
     bp.kronos_bot_runner = bot  # type: ignore[attr-defined]
     if auto_warmup and "PYTEST_CURRENT_TEST" not in os.environ:
         bot.start_background_warmup(run_initial_scan=True)
