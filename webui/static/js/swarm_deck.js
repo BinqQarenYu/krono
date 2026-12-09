@@ -24,7 +24,7 @@
     { id: 'LEDGER', label: 'LEDGER', color: '#34d399', name: 'Decimal Ledger' }
   ];
 
-  const DEFAULT_BOTS_6 = [
+  const DEFAULT_BOTS_7 = [
     {
       id: 'BOT-01',
       name: 'LIGHTNING',
@@ -90,11 +90,34 @@
       pnlText: '+$25.20',
       pnlPositive: true,
       winRateText: '67.8% WR'
+    },
+    {
+      id: 'BOT-07',
+      name: 'HVN-ABS',
+      role: 'Order Flow Reversion',
+      strategyKey: 'hvn-absorption',
+      accent: '#10b981',
+      pair: 'BTC/USDT',
+      pnlText: '0% READY',
+      pnlPositive: true,
+      winRateText: '3-Gate'
+    },
+    {
+      id: 'BOT-08',
+      name: 'KRONOS-AI',
+      role: 'Pure Neural Cone',
+      strategyKey: 'kronos-ai',
+      accent: '#38bdf8',
+      pair: 'BTC/USDT',
+      pnlText: '$200.00',
+      pnlPositive: true,
+      winRateText: 'PAPER'
     }
   ];
 
-  const DEFAULT_BOTS_4 = DEFAULT_BOTS_6.slice(0, 4);
-  const DEFAULT_BOTS_3 = DEFAULT_BOTS_6.slice(0, 3);
+  const DEFAULT_BOTS_6 = DEFAULT_BOTS_7.slice(0, 6);
+  const DEFAULT_BOTS_4 = DEFAULT_BOTS_7.slice(0, 4);
+  const DEFAULT_BOTS_3 = DEFAULT_BOTS_7.slice(0, 3);
 
   const CANDIDATE_ASSETS = ['BTC', 'ETH', 'SOL', 'BNB', 'LINK', 'AVAX', 'SUI', 'NEAR', 'RENDER', 'APT'];
 
@@ -102,7 +125,7 @@
   let canvas, ctx;
   let animFrameId = null;
   let isRunning = true;
-  let botsCount = 6;
+  let botsCount = 7;
   let simulationPace = 1.0;
   let isLiveWS = false;
   let wsSocket = null;
@@ -178,6 +201,7 @@
       this.role = cfg.role || 'Autonomous Agent';
       this.strategyKey = cfg.strategyKey || 'standard';
       this.isNeon = this.strategyKey === 'neon-trend' || this.strategyKey === 'neon-maker';
+      this.isHvn = this.strategyKey === 'hvn-absorption' || this.id === 'BOT-07';
       this.accent = cfg.accent || '#38bdf8';
       this.pair = cfg.pair || 'BTC/USDT';
       this.x = targetX;
@@ -294,10 +318,10 @@
       // 1. Satellite workers & curved filaments
       this.workers.forEach((w, idx) => {
         const gateInfo = this.gates[idx];
-        const gateActive = this.isNeon ? Boolean(gateInfo && gateInfo.passed) : w.activePulse > 0;
+        const gateActive = (this.isNeon || this.isHvn) ? Boolean(gateInfo && gateInfo.passed) : w.activePulse > 0;
         const nodeColor = this.paused
           ? '#64748b'
-          : this.isNeon
+          : (this.isNeon || this.isHvn)
           ? gateActive
             ? '#22c55e'
             : '#f87171'
@@ -543,11 +567,18 @@
 
   // --- 6. TOPOLOGY, CONSTELLATION GEOMETRY & FLEET ROSTER ---
   function initBots(count) {
-    const validCount = count === 3 || count === 4 ? count : 6;
+    const validCount = count === 3 || count === 4 || count === 6 ? count : 7;
     botsCount = validCount;
     const prevPaused = new Map(bots.map((b) => [b.id, b.paused]));
 
-    const cfgList = validCount === 3 ? DEFAULT_BOTS_3 : validCount === 4 ? DEFAULT_BOTS_4 : DEFAULT_BOTS_6;
+    const cfgList =
+      validCount === 3
+        ? DEFAULT_BOTS_3
+        : validCount === 4
+        ? DEFAULT_BOTS_4
+        : validCount === 6
+        ? DEFAULT_BOTS_6
+        : DEFAULT_BOTS_7;
     bots = cfgList.map((cfg) => {
       const node = new BotNode(cfg, 0, 0);
       if (prevPaused.has(node.id)) {
@@ -573,7 +604,7 @@
   }
 
   function updateFleetControlsUI() {
-    [6, 4, 3].forEach((n) => {
+    [7, 6, 4, 3].forEach((n) => {
       const btn = document.getElementById(`btnFleet${n}`);
       if (btn) btn.classList.toggle('active', botsCount === n);
     });
@@ -614,6 +645,18 @@
         { x: w * 0.72, y: h * 0.69 }
       ];
     }
+    if (count === 7) {
+      // Balanced 4 + 3 Constellation for 7 Bots (42 agent workers)
+      return [
+        { x: w * 0.14, y: h * 0.29 },
+        { x: w * 0.38, y: h * 0.29 },
+        { x: w * 0.62, y: h * 0.29 },
+        { x: w * 0.86, y: h * 0.29 },
+        { x: w * 0.23, y: h * 0.70 },
+        { x: w * 0.50, y: h * 0.70 },
+        { x: w * 0.77, y: h * 0.70 }
+      ];
+    }
     // Balanced 3x2 Constellation for 6 Bots (with unobstructed breathing room for 36 workers)
     return [
       { x: w * 0.19, y: h * 0.29 },
@@ -641,6 +684,8 @@
           ? 'LOCKED'
           : bot.isNeon
           ? `${bot.getPassedGateCount()}/6G`
+          : bot.isHvn
+          ? bot.stateText
           : 'HUNTING';
 
         const stateCls = bot.paused
@@ -738,17 +783,25 @@
     const gatesList = document.getElementById('inspectorGatesList');
 
     if (gatesTitle) {
-      gatesTitle.textContent = bot.isNeon ? '6 Institutional NEON Gates' : '6 Satellite Worker Stages';
+      gatesTitle.textContent = bot.isNeon
+        ? '6 Institutional NEON Gates'
+        : bot.isHvn
+        ? '6 HVN-ABS Pipeline Stages'
+        : '6 Satellite Worker Stages';
     }
     if (gatesSummary) {
-      gatesSummary.textContent = bot.isNeon ? `${bot.getPassedGateCount()} / 6 Passed` : bot.paused ? 'Paused' : '6 / 6 Active';
+      gatesSummary.textContent = (bot.isNeon || bot.isHvn)
+        ? `${bot.getPassedGateCount()} / 6 Passed`
+        : bot.paused
+        ? 'Paused'
+        : '6 / 6 Active';
     }
 
     if (gatesList) {
       gatesList.innerHTML = bot.gates
         .map((g) => {
           const stCls = bot.paused ? 'idle' : g.passed ? 'pass' : 'fail';
-          const stTxt = bot.paused ? 'PAUSED' : bot.isNeon ? (g.passed ? 'PASS' : 'GATED') : 'ACTIVE';
+          const stTxt = bot.paused ? 'PAUSED' : (bot.isNeon || bot.isHvn) ? (g.passed ? 'PASS' : 'GATED') : 'ACTIVE';
           return `<div class="inspector-gate-row">
             <div class="inspector-gate-left">
               <span class="inspector-gate-name">${g.label}</span>
@@ -791,8 +844,27 @@
 
     const openNeonBtn = document.getElementById('btnInspectorOpenNeon');
     const syncNeonBtn = document.getElementById('btnInspectorSyncNeon');
-    if (openNeonBtn) openNeonBtn.style.display = bot.isNeon ? 'inline-flex' : 'none';
-    if (syncNeonBtn) syncNeonBtn.style.display = bot.isNeon ? 'inline-flex' : 'none';
+    if (openNeonBtn) {
+      openNeonBtn.style.display = 'inline-flex';
+      const idUpper = String(bot.id || '').toUpperCase();
+      const nameUpper = String(bot.name || '').toUpperCase();
+      if (bot.isNeon || idUpper.includes('NEON') || nameUpper.includes('NEON')) {
+        openNeonBtn.textContent = 'Open NEON';
+      } else if (bot.isHvn || idUpper.includes('BOT-07') || nameUpper.includes('HVN')) {
+        openNeonBtn.textContent = 'Open HVN Engine';
+      } else if (idUpper.includes('BOT-08') || nameUpper.includes('KRONOS')) {
+        openNeonBtn.textContent = 'Open Neural Forecaster';
+      } else if (idUpper.includes('SCALP') || nameUpper.includes('LIGHTNING')) {
+        openNeonBtn.textContent = 'Open Lightning';
+      } else if (idUpper.includes('TIGER') || nameUpper.includes('TIGER')) {
+        openNeonBtn.textContent = 'Open Tiger';
+      } else if (idUpper.includes('STORM') || nameUpper.includes('STORM')) {
+        openNeonBtn.textContent = 'Open Storm';
+      } else {
+        openNeonBtn.textContent = 'Open Macro';
+      }
+    }
+    if (syncNeonBtn) syncNeonBtn.style.display = 'inline-flex';
   }
 
   function focusBot(botId) {
@@ -998,38 +1070,10 @@
   }
 
   async function setNeonSimMode(mode, preloadedSim) {
-    const next = mode === 'win' ? 'win' : 'live';
-    neonSwarmSimMode = next;
+    // Always use real live AWS NEON telemetry (synthetic win-simulation endpoint removed)
+    neonSwarmSimMode = 'live';
     updateSwarmNeonModeButtons();
-
-    if (next === 'win') {
-      if (botsCount < 6) {
-        initBots(6);
-      }
-      if (preloadedSim && preloadedSim.bots) {
-        applyNeonWinSimToBots(preloadedSim);
-        return;
-      }
-      if (typeof window.axios === 'undefined') return;
-      const labelEl = document.getElementById('swarmNeonSyncLabel');
-      if (labelEl) labelEl.textContent = 'NEON WIN SIM: Computing...';
-      try {
-        const resp = await window.axios.get('/api/neon/win-simulation', {
-          params: { scenario: 'REALISTIC_LIVE_FRICTION', initial_equity: 1000, horizon_days: 90 },
-          timeout: 12000
-        });
-        if (resp.data && resp.data.success && resp.data.simulation) {
-          applyNeonWinSimToBots(resp.data.simulation);
-        }
-      } catch (err) {
-        if (labelEl) {
-          labelEl.classList.add('standby');
-          labelEl.textContent = 'NEON WIN SIM: Offline';
-        }
-      }
-    } else {
-      await syncNeonTelemetry();
-    }
+    await syncNeonTelemetry();
   }
 
   async function syncNeonTelemetry() {
@@ -1104,6 +1148,106 @@
         labelEl.classList.add('standby');
         labelEl.textContent = 'NEON Telemetry: Standby';
       }
+    }
+  }
+
+  async function syncHvnTelemetry() {
+    const bot7 = bots.find((b) => b.id === 'BOT-07' || b.isHvn);
+    if (!bot7) return;
+    try {
+      const res = await fetch('/api/hvn-absorption/status');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data || !data.success || !data.telemetry) return;
+
+      const t = data.telemetry;
+      const r = t.readiness || {};
+      const cfg = t.config || {};
+      const avgReady = Math.round(
+        ((Number(r.hvn_proximity_pct || 0) +
+          Number(r.dom_wall_score_pct || 0) +
+          Number(r.footprint_absorption_pct || 0)) / 3)
+      );
+
+      bot7.pair = t.symbol ? t.symbol.replace('USDT', '/USDT') : bot7.pair;
+      bot7.paused = !Boolean(t.enabled);
+      bot7.stateText = t.state || 'SCANNING';
+      const broker = data.paper && data.paper.broker ? data.paper.broker : null;
+      if (broker && Number(broker.trades_count || 0) > 0) {
+        const net = Number(broker.realized_net_pnl_usd || 0);
+        bot7.pnlText = `${net >= 0 ? '+' : '-'}$${Math.abs(net).toFixed(2)}`;
+        bot7.pnlPositive = net >= 0;
+        bot7.winRateText = `${broker.win_rate_pct}% WR (${broker.profit_factor}x)`;
+      } else {
+        bot7.pnlText = `${avgReady}% READY`;
+        bot7.pnlPositive = t.enabled && !String(t.state || '').startsWith('PAUSED');
+      }
+      bot7.role = `Order Flow Reversion · ${cfg.preset || 'BALANCED'}${data.paper && data.paper.connected ? ' · WS LIVE' : ''}`;
+
+      const wall = t.ladder && t.ladder.active_dom_wall;
+      const sig = t.ladder && t.ladder.last_signal;
+      const abs = t.last_absorption;
+      bot7.gates = [
+        {
+          key: 'HVN',
+          label: 'Gate 1 · HVN Shelf',
+          passed: Number(r.hvn_proximity_pct || 0) >= 60,
+          detail: `Proximity ${Number(r.hvn_proximity_pct || 0).toFixed(0)}% (Z>=${cfg.hvn_z_score || 1.5})`
+        },
+        {
+          key: 'DOM',
+          label: 'Gate 2 · DOM & Anti-Spoof',
+          passed: Boolean(wall && wall.is_valid),
+          detail: wall ? wall.reason : 'Scanning resting top-N walls'
+        },
+        {
+          key: 'ABS',
+          label: 'Gate 3 · Footprint Absorp.',
+          passed: Boolean(abs && abs.is_triggered),
+          detail: abs ? abs.reason : 'Awaiting aggressive delta stall'
+        },
+        {
+          key: 'REGIME',
+          label: 'Hook · Regime Filter',
+          passed: t.state !== 'PAUSED - REGIME FILTER',
+          detail: t.state === 'PAUSED - REGIME FILTER' ? 'Paused on parabolic impulse' : 'Mean-reversion favorable'
+        },
+        {
+          key: 'RR',
+          label: 'Risk · R:R Floor',
+          passed: true,
+          detail: `Min R:R ${cfg.min_rr_ratio || '1.5'}R · Max risk ${((Number(cfg.max_risk_per_trade_pct || 0.01)) * 100).toFixed(2)}%`
+        },
+        {
+          key: 'EXEC',
+          label: 'Router · KEV & Executor',
+          passed: Boolean(t.enabled),
+          detail: t.in_position ? 'In active bracket position' : 'Armed via KEVSupremeArbiter'
+        }
+      ];
+
+      if (sig) {
+        bot7.bracket = {
+          side: sig.direction,
+          entry_price: sig.entry_price,
+          stop_loss: sig.stop_loss,
+          take_profit: sig.take_profit,
+          be_lock_price: sig.entry_price,
+          notional_usd: null
+        };
+      } else {
+        bot7.bracket = null;
+      }
+
+      if (data.validation && data.validation.passed_gate) {
+        bot7.winRateText = 'OOS PASS';
+      }
+
+      updateSwarmSummary();
+      renderFleetRoster();
+      if (selectedBotId === bot7.id) renderInspector();
+    } catch (e) {
+      // Non-fatal standby
     }
   }
 
@@ -1212,6 +1356,7 @@
     selectBot: selectBot,
     setBotPaused: toggleBotPaused,
     syncNeonTelemetry: syncNeonTelemetry,
+    syncHvnTelemetry: syncHvnTelemetry,
     setNeonSimMode: setNeonSimMode,
 
     upsertBeacon: function (beaconData) {
@@ -1777,8 +1922,8 @@
     const btnResetView = document.getElementById('btnResetView');
     if (btnResetView) btnResetView.addEventListener('click', resetView);
 
-    // 2. Segmented Fleet Size Switcher (6 | 4 | 3)
-    [6, 4, 3].forEach((n) => {
+    // 2. Segmented Fleet Size Switcher (7 | 6 | 4 | 3)
+    [7, 6, 4, 3].forEach((n) => {
       const btn = document.getElementById(`btnFleet${n}`);
       if (btn) {
         btn.addEventListener('click', () => initBots(n));
@@ -1863,14 +2008,31 @@
 
     const btnInspectorSyncNeon = document.getElementById('btnInspectorSyncNeon');
     if (btnInspectorSyncNeon) {
-      btnInspectorSyncNeon.addEventListener('click', () => syncNeonTelemetry());
+      btnInspectorSyncNeon.addEventListener('click', () => {
+        syncNeonTelemetry();
+        if (typeof window.fetchLiveStatus === 'function') {
+          window.fetchLiveStatus();
+        }
+      });
     }
 
     const btnInspectorOpenNeon = document.getElementById('btnInspectorOpenNeon');
     if (btnInspectorOpenNeon) {
       btnInspectorOpenNeon.addEventListener('click', () => {
-        if (typeof window.switchAppView === 'function') {
+        if (typeof window.switchAppView !== 'function') return;
+        const bot = bots.find((b) => b.id === selectedBotId);
+        const idUpper = String((bot && bot.id) || '').toUpperCase();
+        const nameUpper = String((bot && bot.name) || '').toUpperCase();
+        if ((bot && bot.isNeon) || idUpper.includes('NEON') || nameUpper.includes('NEON')) {
           window.switchAppView('neon');
+        } else if ((bot && bot.isHvn) || idUpper.includes('BOT-07') || nameUpper.includes('HVN')) {
+          window.switchAppView('hvn');
+        } else if (idUpper.includes('SCALP') || nameUpper.includes('LIGHTNING')) {
+          window.switchAppView('scalper');
+        } else if (idUpper.includes('TIGER') || nameUpper.includes('TIGER')) {
+          window.switchAppView('tiger');
+        } else {
+          window.switchAppView('live');
         }
       });
     }
@@ -1967,7 +2129,7 @@
     if (!canvas) return;
     ctx = canvas.getContext('2d');
 
-    initBots(6);
+    initBots(7);
     resizeCanvas();
     window.addEventListener('resize', resizeCanvas);
 
@@ -1976,7 +2138,7 @@
 
     const schemaEl = document.getElementById('schemaContent');
     if (schemaEl) {
-      schemaEl.textContent = `// 1. 6-Bot Frontend Bridge API (window.BotSwarmBridge)
+      schemaEl.textContent = `// 1. 7-Bot Frontend Bridge API (window.BotSwarmBridge)
 window.BotSwarmBridge.setTopology({
   bots: [
     { id: "BOT-01", name: "LIGHTNING", role: "Scalp Velocity", accent: "#f5c869", pair: "SOL/USDT" },
@@ -1984,26 +2146,30 @@ window.BotSwarmBridge.setTopology({
     { id: "BOT-03", name: "MACRO", role: "Regime Forecast", accent: "#c084fc", pair: "ETH/USDT" },
     { id: "BOT-04", name: "STORM", role: "Trend Momentum", accent: "#34d399", pair: "BNB/USDT" },
     { id: "BOT-05", name: "NEON-5", role: "Trend Hunter", strategyKey: "neon-trend", accent: "#22d3ee", pair: "BTC/USDT" },
-    { id: "BOT-06", name: "NEON-6", role: "Maker Arbiter", strategyKey: "neon-maker", accent: "#2dd4bf", pair: "LINK/USDT" }
+    { id: "BOT-06", name: "NEON-6", role: "Maker Arbiter", strategyKey: "neon-maker", accent: "#2dd4bf", pair: "LINK/USDT" },
+    { id: "BOT-07", name: "HVN-ABS", role: "Order Flow Reversion", strategyKey: "hvn-absorption", accent: "#10b981", pair: "BTC/USDT" }
   ]
 });
 
 // 2. Fleet & Interactive Controls
-window.BotSwarmBridge.setFleetSize(6);        // 6 | 4 | 3
-window.BotSwarmBridge.focusBot("BOT-05");     // Smooth camera focus + open Inspector
+window.BotSwarmBridge.setFleetSize(7);        // 7 | 6 | 4 | 3
+window.BotSwarmBridge.focusBot("BOT-07");     // Smooth camera focus + open Inspector
 window.BotSwarmBridge.setBotPaused("BOT-06", true);
 window.BotSwarmBridge.syncNeonTelemetry();    // Pull live 6-gate telemetry from /api/neon/overview
+window.BotSwarmBridge.syncHvnTelemetry();     // Pull live 3-gate telemetry from /api/hvn-absorption/status
 
 // 3. WebSocket JSON Envelope (/swarm)
 // { "type": "BEACON_UPSERT" | "WORKER_SIGNAL" | "TRADE_FILL" | "TOPOLOGY", "payload": { ... } }`;
     }
 
-    // Hydrate BOT-05 & BOT-06 with live NEON telemetry and refresh every 15s while visible
+    // Hydrate BOT-05, BOT-06 & BOT-07 with live telemetry and refresh every 15s while visible
     syncNeonTelemetry();
+    syncHvnTelemetry();
     if (neonSyncTimer) clearInterval(neonSyncTimer);
     neonSyncTimer = setInterval(() => {
       if (document.visibilityState === 'visible') {
         syncNeonTelemetry();
+        syncHvnTelemetry();
       }
     }, 15000);
 
