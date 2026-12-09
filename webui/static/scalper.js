@@ -124,7 +124,12 @@ async function loadScalperConfig() {
         }
 
     } catch (e) {
-        console.error('Failed to load scalper config:', e);
+        const isTransient = !e || !e.response || e.code === 'ERR_NETWORK' || e.code === 'ECONNABORTED';
+        if (isTransient) {
+            console.warn('Scalper config refresh deferred (transient connection):', e && e.message ? e.message : e);
+        } else {
+            console.error('Failed to load scalper config:', e);
+        }
     }
 }
 
@@ -183,8 +188,14 @@ async function saveScalperConfig() {
 }
 
 // 3. Reset Defaults to Institutional Settings
-function resetScalperDefaults() {
-    if (!confirm('Reset all Lightning Scalper rules, strategies, and guardrails to institutional defaults?')) return;
+async function resetScalperDefaults() {
+    const ok = await window.showAppConfirm({
+        title: 'Reset Lightning Scalper Defaults',
+        message: 'Reset all Lightning Scalper rules, strategies, and guardrails to institutional defaults?',
+        confirmText: 'Reset Defaults',
+        danger: true,
+    });
+    if (!ok) return;
 
     if (document.getElementById('input-min-win-prob')) document.getElementById('input-min-win-prob').value = 65.0;
     if (document.getElementById('input-tp-pct')) document.getElementById('input-tp-pct').value = 1.10;
@@ -294,7 +305,12 @@ async function loadScalperRadar() {
         tbody.innerHTML = html;
 
     } catch (e) {
-        console.error('Failed to load scalper radar:', e);
+        const isTransient = !e || !e.response || e.code === 'ERR_NETWORK' || e.code === 'ECONNABORTED';
+        if (isTransient) {
+            console.warn('Scalper radar refresh deferred (transient connection):', e && e.message ? e.message : e);
+        } else {
+            console.error('Failed to load scalper radar:', e);
+        }
     }
 }
 
@@ -303,9 +319,12 @@ async function loadScalperStatus() {
     return loadScalperTelemetry();
 }
 
-async function loadScalperTelemetry() {
+let _scalperTelemetryInFlight = false;
+async function loadScalperTelemetry(retryCount = 0) {
+    if (_scalperTelemetryInFlight && retryCount === 0) return;
+    _scalperTelemetryInFlight = true;
     try {
-        const resp = await axios.get('/api/scalper/status');
+        const resp = await axios.get('/api/scalper/status', { timeout: 8000 });
         if (!resp.data || !resp.data.success) return;
         const s = resp.data;
 
@@ -405,13 +424,31 @@ async function loadScalperTelemetry() {
         }
 
     } catch (e) {
-        console.error('Failed to load scalper telemetry:', e);
+        const isTransient = !e || !e.response || e.code === 'ERR_NETWORK' || e.code === 'ECONNABORTED';
+        if (isTransient && retryCount < 2) {
+            _scalperTelemetryInFlight = false;
+            setTimeout(() => loadScalperTelemetry(retryCount + 1), 1200 * (retryCount + 1));
+            return;
+        }
+        if (isTransient) {
+            console.warn('Scalper telemetry refresh deferred (transient connection):', e && e.message ? e.message : e);
+        } else {
+            console.error('Failed to load scalper telemetry:', e);
+        }
+    } finally {
+        _scalperTelemetryInFlight = false;
     }
 }
 
 // 6. Reset Scalper Slot
 async function resetScalperSlot() {
-    if (!confirm('Emergency Reset Scalper Slot? This clears active scalp locks and resets cooldowns.')) return;
+    const ok = await window.showAppConfirm({
+        title: 'Emergency Reset Scalper Slot',
+        message: 'Emergency Reset Scalper Slot? This clears active scalp locks and resets cooldowns.',
+        confirmText: 'Reset Slot',
+        danger: true,
+    });
+    if (!ok) return;
     try {
         const resp = await axios.post('/api/scalper/reset-slot');
         if (resp.data && resp.data.success) {
@@ -479,7 +516,12 @@ async function loadDistilledRules() {
             }
         }
     } catch (e) {
-        console.error('Failed to load distilled rules:', e);
+        const isTransient = !e || !e.response || e.code === 'ERR_NETWORK' || e.code === 'ECONNABORTED';
+        if (isTransient) {
+            console.warn('Distilled rules refresh deferred (transient connection):', e && e.message ? e.message : e);
+        } else {
+            console.error('Failed to load distilled rules:', e);
+        }
     }
 }
 
@@ -533,7 +575,12 @@ async function loadScalperForensics() {
         });
         closedTbody.innerHTML = html;
     } catch (e) {
-        console.error('Failed to load forensics:', e);
+        const isTransient = !e || !e.response || e.code === 'ERR_NETWORK' || e.code === 'ECONNABORTED';
+        if (isTransient) {
+            console.warn('Scalper forensics refresh deferred (transient connection):', e && e.message ? e.message : e);
+        } else {
+            console.error('Failed to load forensics:', e);
+        }
     }
 }
 
@@ -847,7 +894,12 @@ async function loadTigerStatus() {
         }
 
     } catch (e) {
-        console.error('Failed to load Tiger status:', e);
+        const isTransient = !e || !e.response || e.code === 'ERR_NETWORK' || e.code === 'ECONNABORTED';
+        if (isTransient) {
+            console.warn('Tiger status refresh deferred (transient connection):', e && e.message ? e.message : e);
+        } else {
+            console.error('Failed to load Tiger status:', e);
+        }
     }
 }
 
@@ -1003,14 +1055,20 @@ async function resetTigerQuarantine() {
 document.addEventListener('DOMContentLoaded', function() {
     loadScalperPage();
 
-    // Auto-refresh scalper telemetry every 3 seconds if active view is scalper
-    setInterval(() => {
-        if (typeof currentActiveView !== 'undefined' && currentActiveView === 'scalper') {
-            if (currentScalperSubTab === 'tiger') {
-                loadTigerStatus();
-            } else {
-                loadScalperTelemetry();
-            }
+    const pollFn = () => {
+        if (currentScalperSubTab === 'tiger') {
+            loadTigerStatus();
+        } else {
+            loadScalperTelemetry();
         }
-    }, 3000);
+    };
+    if (window.KronosUI && window.KronosUI.registerPollTask) {
+        window.KronosUI.registerPollTask('scalper-telemetry', pollFn, 3000, { viewElId: 'view-scalper' });
+    } else {
+        setInterval(() => {
+            if (!document.hidden && typeof currentActiveView !== 'undefined' && currentActiveView === 'scalper') {
+                pollFn();
+            }
+        }, 3000);
+    }
 });

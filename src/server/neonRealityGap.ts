@@ -1,6 +1,5 @@
-import path from 'path';
 import Decimal from 'decimal.js';
-import { DATA_DIR, readJsonSafe } from './dataStore.js';
+import { readLiveAuditSummaryCached } from './dataStore.js';
 import { NEON_ALPHA_UTC_HOURS, NEON_CORE_UNIVERSE } from './neonStrategy.js';
 
 // ============================================================================
@@ -122,8 +121,6 @@ export interface SimulatedGapInput {
   maker_fill_ratio_pct: number;
   sl_fills_count: number;
 }
-
-const LIVE_AUDIT_PATH = path.join(DATA_DIR, 'live_audit_summary.json');
 
 function computeObservedCohort(
   label: string,
@@ -559,10 +556,10 @@ function buildCohortComparison(
 }
 
 export function computeNeonRealityGap(simInput: SimulatedGapInput): NeonRealityGapPayload {
-  const audit = readJsonSafe<{
+  const audit = readLiveAuditSummaryCached() as {
     macro_trades?: RawLiveTrade[];
     scalp_trades?: RawLiveTrade[];
-  }>(LIVE_AUDIT_PATH, {});
+  };
 
   const allRaw = [
     ...(audit.macro_trades || []),

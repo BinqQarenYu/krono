@@ -308,22 +308,16 @@
 
         loadYearlyMatrix(false);
 
-        // Auto-refresh every 12 seconds
-        setInterval(function () {
-            const dash = document.getElementById("view-dashboard");
-            if (dash && dash.style.display !== "none") {
-                loadYearlyMatrix(false);
-            }
-        }, 12000);
-
-        // Instant refresh on tab/window focus
-        document.addEventListener("visibilitychange", function () {
-            if (!document.hidden) {
-                loadYearlyMatrix(false);
-            }
-        });
-        window.addEventListener("focus", function () {
-            loadYearlyMatrix(false);
-        });
+        // Auto-refresh every 12 seconds when dashboard is visible
+        if (window.KronosUI && window.KronosUI.registerPollTask) {
+            window.KronosUI.registerPollTask('yearly-matrix', () => loadYearlyMatrix(false), 12000, { viewElId: 'view-dashboard' });
+        } else {
+            setInterval(function () {
+                const dash = document.getElementById("view-dashboard");
+                if (!document.hidden && dash && dash.style.display !== "none") {
+                    loadYearlyMatrix(false);
+                }
+            }, 12000);
+        }
     });
 })();

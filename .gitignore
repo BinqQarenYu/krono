@@ -100,3 +100,9 @@ data/trade_autopsies.db
 data/risk_ledger.db
 scratch/
 *.tar.gz
+
+# Node.js / TypeScript & Workspace Metadata
+node_modules/
+*.tsbuildinfo
+.aistudio/
+

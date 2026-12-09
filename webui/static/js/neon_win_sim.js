@@ -16,34 +16,14 @@
 
     let chartResizeObserver = null;
 
-    function escapeHtml(str) {
-        return String(str ?? '')
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;');
-    }
-
-    function fmtUsd(val, showSign) {
-        const n = Number(val || 0);
-        const sign = showSign ? (n > 0 ? '+' : n < 0 ? '-' : '') : n < 0 ? '-' : '';
-        return `${sign}$${Math.abs(n).toLocaleString('en-US', {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-        })}`;
-    }
+    const escapeHtml = (str) => window.KronosUI.escapeHtml(str);
+    const fmtUsd = (val, showSign) => window.KronosUI.fmtUsd(val, showSign);
+    const fmtPrice = (val) => window.KronosUI.fmtPrice(val);
 
     function fmtPct(val, showSign) {
         const n = Number(val || 0);
         const sign = showSign ? (n > 0 ? '+' : n < 0 ? '-' : '') : n < 0 ? '-' : '';
         return `${sign}${Math.abs(n).toFixed(2)}%`;
-    }
-
-    function fmtPrice(val) {
-        const n = Number(val || 0);
-        if (n >= 1000) return `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-        if (n >= 1) return `$${n.toFixed(4)}`;
-        return `$${n.toFixed(6)}`;
     }
 
     function setText(id, text) {
@@ -429,26 +409,50 @@
         const mc = sim.monte_carlo || {};
         const anc = sim.empirical_anchor || {};
 
+        const afh = sim.anti_false_hope || {};
         setText(
             'neon-win-subtitle',
-            `${sim.scenario_label} · ${sim.horizon_days}D exact-Decimal dual-bot replay (${mc.paths || 250} Monte Carlo paths · Seed #${sim.seed})`
+            `${sim.scenario_label} · ${sim.horizon_days}D P50 Median Representative Path (${mc.paths || 250} Monte Carlo worlds · Seed #${sim.seed})`
         );
 
         const verdictEl = document.getElementById('neon-win-verdict');
         if (verdictEl) {
-            const labelMap = {
-                STRONG_WIN: 'STRONG WIN',
-                STEADY_WIN: 'WINNING',
-                FLAT_CONTESTED: 'CONTESTED',
-                DRAWDOWN: 'DRAWDOWN',
+            const gradeShort = {
+                STATISTICALLY_VIABLE: 'VIABLE EDGE',
+                MARGINAL_FRICTION_BOUND: 'MARGINAL EDGE',
+                NO_PROVEN_EDGE: 'UNPROVEN EDGE',
+                NEGATIVE_EXPECTANCY_TRAP: 'NEG EXPECTANCY',
+                BACKTEST_ILLUSION_WARNING: 'ZERO-FRIC ILLUSION',
             };
-            const vTxt = labelMap[sim.verdict] || 'WINNING';
-            verdictEl.textContent = `${vTxt} · ${fmtUsd(fs.net_pnl_usd, true)} (${fmtPct(fs.return_pct, true)})`;
-            verdictEl.className = `neon-eq-stat-val ${fs.net_pnl_usd >= 0 ? 'text-pos' : 'text-neg'}`;
+            const fallbackMap = {
+                STRONG_WIN: 'VIABLE EDGE',
+                STEADY_WIN: 'MARGINAL EDGE',
+                FLAT_CONTESTED: 'UNPROVEN EDGE',
+                DRAWDOWN: 'NEG EXPECTANCY',
+            };
+            const vTxt = gradeShort[afh.honesty_grade] || fallbackMap[sim.verdict] || 'CONTESTED';
+            verdictEl.textContent = `${vTxt} · P50 ${fmtUsd(fs.net_pnl_usd, true)} (${fmtPct(fs.return_pct, true)})`;
+            const vCls =
+                afh.honesty_grade === 'STATISTICALLY_VIABLE'
+                    ? 'text-pos'
+                    : afh.honesty_grade === 'NEGATIVE_EXPECTANCY_TRAP' || afh.honesty_grade === 'BACKTEST_ILLUSION_WARNING'
+                    ? 'text-neg'
+                    : 'text-amber';
+            verdictEl.className = `neon-eq-stat-val ${vCls}`;
         }
 
         setText('neon-win-final-eq', `${fmtUsd(sim.initial_equity_usd, false)} → ${fmtUsd(fs.final_equity_usd, false)}`);
-        setText('neon-win-prob', `${mc.win_probability_pct ?? 0}% P(Win) · ${fs.win_rate_pct ?? 0}% WR`);
+        const probEl = document.getElementById('neon-win-prob');
+        if (probEl) {
+            probEl.textContent = `${mc.win_probability_pct ?? 0}% P(Win) · ${fs.win_rate_pct ?? 0}% WR`;
+            probEl.className = `neon-eq-stat-val ${
+                Number(mc.win_probability_pct || 0) >= 60
+                    ? 'text-pos'
+                    : Number(mc.win_probability_pct || 0) < 48
+                    ? 'text-neg'
+                    : 'text-amber'
+            }`;
+        }
         setText('neon-win-pf', `${fs.profit_factor ?? 0}x PF · ${fmtUsd(fs.expectancy_usd, true)}/trade`);
         setText('neon-win-dd', `-${fs.max_drawdown_pct ?? 0}% DD · Sharpe ${fs.sharpe_annualized ?? 0}`);
 
@@ -471,12 +475,83 @@
         setText('nwf-fees', `-${fmtUsd(ef.exchange_fees_usd, false)} (${ef.maker_fill_ratio_pct ?? 0}% M)`);
         setText('nwf-slip', `-${fmtUsd(ef.slippage_cost_usd, false)}`);
         setText('nwf-fund', `-${fmtUsd(ef.funding_cost_usd, false)}`);
-        setText('nwf-missed', `${ef.missed_limit_fills ?? 0} breakouts`);
+        setText('nwf-missed', `${ef.missed_limit_fills ?? 0} miss · ${ef.chase_taker_conversions ?? 0} chase`);
         setText('nwf-bps', `${ef.avg_blended_cost_bps_per_trade ?? 0} bps · ${ef.bleed_guard_throttled_trades ?? 0} guarded`);
+
+        // Render Band 3.75: Anti-False-Hope Statistical Honesty & Microstructure Hazard Audit
+        const gradeEl = document.getElementById('afh-grade-badge');
+        if (gradeEl) {
+            gradeEl.textContent = afh.honesty_label || '--';
+            const gCls =
+                afh.honesty_grade === 'STATISTICALLY_VIABLE'
+                    ? 'text-pos'
+                    : afh.honesty_grade === 'NEGATIVE_EXPECTANCY_TRAP' || afh.honesty_grade === 'BACKTEST_ILLUSION_WARNING'
+                    ? 'text-neg'
+                    : 'text-amber';
+            gradeEl.className = `neon-dyn-col-meta mono ${gCls}`;
+        }
+        const explainEl = document.getElementById('afh-verdict-explain');
+        if (explainEl) {
+            explainEl.textContent = afh.verdict_explanation || '--';
+            explainEl.className = `neon-afh-banner ${
+                afh.honesty_grade === 'STATISTICALLY_VIABLE'
+                    ? 'is-viable'
+                    : afh.honesty_grade === 'NEGATIVE_EXPECTANCY_TRAP' || afh.honesty_grade === 'BACKTEST_ILLUSION_WARNING'
+                    ? 'is-danger'
+                    : 'is-warn'
+            }`;
+        }
+        const beEl = document.getElementById('afh-breakeven');
+        if (beEl) {
+            const margin = Number(afh.edge_margin_pp ?? 0);
+            beEl.textContent = `Need ${afh.breakeven_win_rate_pct ?? 50}% vs ${afh.simulated_net_win_rate_pct ?? 0}% (${margin >= 0 ? '+' : ''}${margin.toFixed(1)} pp)`;
+            beEl.className = `neon-win-fric-val ${margin >= 3 ? 'text-pos' : margin < 0 ? 'text-neg' : 'text-amber'}`;
+        }
+        const sigEl = document.getElementById('afh-sig');
+        if (sigEl) {
+            const pVal = Number(afh.p_value_one_sided ?? 0.5);
+            sigEl.textContent = `t=${Number(afh.t_statistic ?? 0).toFixed(2)} · p=${pVal.toFixed(3)} · DSR ${Number(afh.deflated_sharpe_ratio ?? 0).toFixed(2)}`;
+            sigEl.className = `neon-win-fric-val ${afh.is_statistically_significant ? 'text-pos' : pVal >= 0.25 ? 'text-neg' : 'text-amber'}`;
+        }
+        setText(
+            'afh-decay',
+            `${afh.oos_alpha_decay_pct ?? 0}% OOS cut · ${afh.live_ledger_blend_weight_pct ?? 0}% Live (${afh.live_ledger_sample_trades ?? 0} tr) · ±${afh.epistemic_wr_sigma_pp ?? 0}pp σ`
+        );
+        const tailEl = document.getElementById('afh-tail');
+        if (tailEl) {
+            tailEl.textContent = `P05 ${fmtPct(mc.p05_return_pct ?? mc.p10_return_pct, true)} · DD>15%: ${mc.prob_drawdown_gt_15pct ?? 0}% · Loss>10%: ${mc.prob_loss_gt_10pct ?? 0}%`;
+            tailEl.className = `neon-win-fric-val ${Number(mc.prob_loss_gt_10pct || 0) >= 20 ? 'text-neg' : 'text-amber'}`;
+        }
+        setText(
+            'afh-hazards',
+            `${ef.chase_taker_conversions ?? 0} chase · ${ef.stop_hunt_wickouts ?? 0} wicks · ${ef.fat_tail_sl_events ?? 0} SL jumps · ${ef.api_glitch_events ?? 0} API lag`
+        );
+        const eroEl = document.getElementById('afh-erosion');
+        if (eroEl) {
+            const ero = Number(afh.friction_erosion_pct ?? 0);
+            eroEl.textContent = `${ero}% gross eaten · ${afh.fee_schedule_label || 'VIP0 2/5 bps'}`;
+            eroEl.className = `neon-win-fric-val ${ero >= 65 ? 'text-neg' : ero >= 35 ? 'text-amber' : 'text-pos'}`;
+        }
+        const leaksEl = document.getElementById('afh-top-leaks');
+        if (leaksEl) {
+            const leaks = Array.isArray(afh.top_alpha_leaks) ? afh.top_alpha_leaks : [];
+            if (leaks.length) {
+                leaksEl.innerHTML =
+                    '<span class="neon-afh-leak-head">Top Alpha Leaks:</span>' +
+                    leaks
+                        .map(
+                            (lk) =>
+                                `<span class="neon-afh-leak-item"><strong>${escapeHtml(lk.label)}</strong> <span class="text-neg">-${fmtUsd(lk.cost_usd, false)}</span> <span class="text-muted">(${lk.share_of_friction_pct}% · ${escapeHtml(lk.detail)})</span></span>`
+                        )
+                        .join('');
+            } else {
+                leaksEl.innerHTML = '';
+            }
+        }
 
         setText(
             'neon-win-mc-summary',
-            `${mc.paths || 250}-Path Realistic Bootstrap: P10 ${fmtUsd(mc.p10_final_equity_usd, false)} (${fmtPct(mc.p10_return_pct, true)}) · Median P50 ${fmtUsd(mc.p50_final_equity_usd, false)} (${fmtPct(mc.p50_return_pct, true)}) · P90 ${fmtUsd(mc.p90_final_equity_usd, false)} (${fmtPct(mc.p90_return_pct, true)}) · Med DD -${mc.median_max_dd_pct ?? 0}% (P90 -${mc.p90_max_dd_pct ?? 0}%) · Anchor: ${anc.historical_trades ?? 0} real Tier-1 trades (${anc.historical_win_rate_pct ?? 0}% WR)`
+            `${mc.paths || 250}-Path Ensemble (Plotted = True P50 Median): P05 ${fmtPct(mc.p05_return_pct ?? 0, true)} · P10 ${fmtUsd(mc.p10_final_equity_usd, false)} (${fmtPct(mc.p10_return_pct, true)}) · Median P50 ${fmtUsd(mc.p50_final_equity_usd, false)} (${fmtPct(mc.p50_return_pct, true)}) · P90 ${fmtUsd(mc.p90_final_equity_usd, false)} (${fmtPct(mc.p90_return_pct, true)}) · Med DD -${mc.median_max_dd_pct ?? 0}% (P90 -${mc.p90_max_dd_pct ?? 0}%) · Shrunk Base WR: ${anc.shrunk_base_win_prob_pct ?? anc.historical_win_rate_pct ?? 0}% (Live ${anc.live_ledger_trades ?? 0} tr @ ${anc.live_ledger_win_rate_pct ?? 0}%)`
         );
 
         renderBotCard('neon-win-b5', sim.bots && sim.bots.neon5);
@@ -494,7 +569,7 @@
         if (legendEl) {
             legendEl.innerHTML =
                 winSimState.chartMode === 'fleet'
-                    ? '<span class="text-pos">■ Combined NEON Fleet ($)</span> · <span class="text-muted">--- MC Median P50</span> · <span style="color:rgba(16,185,129,0.75);">▓ P10–P90 Envelope</span>'
+                    ? '<span class="text-pos">■ True P50 Median Fleet Path ($)</span> · <span class="text-muted">--- Ensemble P50 Trajectory</span> · <span style="color:rgba(16,185,129,0.75);">▓ P10–P90 Envelope</span>'
                     : '<span class="text-cyan">■ BOT-05 NEON-5 Trend Hunter (%)</span> · <span class="text-pos">■ BOT-06 NEON-6 Maker Arbiter (%)</span> · <span class="text-muted">--- Fleet Avg (%)</span>';
         }
     }

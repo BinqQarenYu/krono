@@ -1,0 +1,408 @@
+{
+  "auto_trade": true,
+  "initial_equity": "200.00",
+  "equity_usd": "197.64",
+  "peak_equity_usd": "200.00",
+  "day_start_equity_usd": "200.00",
+  "day_utc": "2026-12-09",
+  "daily_halted": false,
+  "active_positions": {
+    "LINKUSDT": {
+      "position_id": "POS-642ABA67",
+      "packet_id": "KRN-CEBC0CE5C17F",
+      "symbol": "LINKUSDT",
+      "direction": "SHORT",
+      "side": "SELL",
+      "entry_price": "7.642",
+      "stop_loss": "7.756",
+      "take_profit": "7.234",
+      "quantity": "6.54",
+      "notional_usd": "49.98",
+      "margin_used_usd": "10.00",
+      "leverage": 5,
+      "horizon_hours": 12,
+      "opened_at_ms": 1796828525085,
+      "expires_at_ms": 1796871725085,
+      "p_dir": "1.0000",
+      "p_tp_predicted": "0.2500",
+      "ev_net_predicted_pct": "0.021205",
+      "model_ids": [
+        "kronos-mini",
+        "kronos-small"
+      ],
+      "funding_rate_8h": "-0.00005108",
+      "breakeven_armed": false,
+      "last_mark_price": "7.61300000",
+      "unrealized_pnl_usd": "0.19",
+      "last_alignment_note": "OPENED"
+    }
+  },
+  "closed_trades": [
+    {
+      "position_id": "POS-7FA56790",
+      "packet_id": "KRN-FCC522F76CB5",
+      "symbol": "BTCUSDT",
+      "direction": "SHORT",
+      "entry_price": "47544.7",
+      "exit_price": "48090.8",
+      "stop_loss": "48090.8",
+      "take_profit": "46330.4",
+      "quantity": "0.001",
+      "notional_usd": "47.54",
+      "opened_at_ms": 1796796106937,
+      "closed_at_ms": 1796800055371,
+      "exit_reason": "SL",
+      "p_dir": "0.9375",
+      "p_tp_predicted": "0.3750",
+      "ev_net_predicted_pct": "0.011872",
+      "gross_pnl_usd": "-0.55",
+      "fees_and_funding_usd": "0.05",
+      "net_pnl_usd": "-0.60",
+      "net_return_pct": "-0.012586",
+      "equity_after_usd": "199.40"
+    },
+    {
+      "position_id": "POS-7C80C0B7",
+      "packet_id": "KRN-74BFC49D36D7",
+      "symbol": "ETHUSDT",
+      "direction": "SHORT",
+      "entry_price": "1437.53",
+      "exit_price": "1453.34",
+      "stop_loss": "1453.34",
+      "take_profit": "1378.76",
+      "quantity": "0.034",
+      "notional_usd": "48.88",
+      "opened_at_ms": 1796803300605,
+      "closed_at_ms": 1796811657030,
+      "exit_reason": "SL",
+      "p_dir": "0.8750",
+      "p_tp_predicted": "0.4375",
+      "ev_net_predicted_pct": "0.024564",
+      "gross_pnl_usd": "-0.54",
+      "fees_and_funding_usd": "0.05",
+      "net_pnl_usd": "-0.59",
+      "net_return_pct": "-0.012104",
+      "equity_after_usd": "198.81"
+    },
+    {
+      "position_id": "POS-B6FA2B78",
+      "packet_id": "KRN-7AC403369406",
+      "symbol": "BTCUSDT",
+      "direction": "SHORT",
+      "entry_price": "48548.4",
+      "exit_price": "49118.6",
+      "stop_loss": "49118.6",
+      "take_profit": "46906.0",
+      "quantity": "0.001",
+      "notional_usd": "48.55",
+      "opened_at_ms": 1796814102705,
+      "closed_at_ms": 1796819822022,
+      "exit_reason": "SL",
+      "p_dir": "1.0000",
+      "p_tp_predicted": "0.3750",
+      "ev_net_predicted_pct": "0.018620",
+      "gross_pnl_usd": "-0.57",
+      "fees_and_funding_usd": "0.05",
+      "net_pnl_usd": "-0.62",
+      "net_return_pct": "-0.012845",
+      "equity_after_usd": "198.19"
+    },
+    {
+      "position_id": "POS-DDC51665",
+      "packet_id": "KRN-04F0532BF05E",
+      "symbol": "AVAXUSDT",
+      "direction": "SHORT",
+      "entry_price": "5.769",
+      "exit_price": "5.832",
+      "stop_loss": "5.832",
+      "take_profit": "5.511",
+      "quantity": "8",
+      "notional_usd": "46.15",
+      "opened_at_ms": 1796824924322,
+      "closed_at_ms": 1796826940814,
+      "exit_reason": "SL",
+      "p_dir": "1.0000",
+      "p_tp_predicted": "0.3125",
+      "ev_net_predicted_pct": "0.023015",
+      "gross_pnl_usd": "-0.50",
+      "fees_and_funding_usd": "0.05",
+      "net_pnl_usd": "-0.55",
+      "net_return_pct": "-0.012051",
+      "equity_after_usd": "197.64"
+    }
+  ],
+  "audit_events": [
+    {
+      "ts_ms": 1796828525085,
+      "ts_utc": "2026-12-09 15:02:05 UTC",
+      "type": "PAPER_ENTRY",
+      "message": "[AUTO] Opened SHORT LINKUSDT @ 7.642 | SL 7.756 | TP 7.234 | Notional $49.98",
+      "meta": {
+        "packet_id": "KRN-CEBC0CE5C17F",
+        "p_dir": "1.0000",
+        "ev_net_pct": "0.021205"
+      }
+    },
+    {
+      "ts_ms": 1796828525085,
+      "ts_utc": "2026-12-09 15:02:05 UTC",
+      "type": "CYCLE_QUALIFIED",
+      "message": "Cycle (110462ms): #1 LINKUSDT SHORT | P(dir)=1.0000 | EV=+2.12% | R:R=3.5788:1",
+      "meta": {
+        "symbol": "LINKUSDT",
+        "direction": "SHORT",
+        "packet_id": "KRN-594CB0032CD3"
+      }
+    },
+    {
+      "ts_ms": 1796826940814,
+      "ts_utc": "2026-12-09 14:35:40 UTC",
+      "type": "PAPER_EXIT",
+      "message": "Closed SHORT AVAXUSDT [SL] @ 5.832 | Net PnL $-0.55 | Equity $197.64",
+      "meta": {
+        "position_id": "POS-DDC51665",
+        "exit_reason": "SL",
+        "net_pnl_usd": "-0.55"
+      }
+    },
+    {
+      "ts_ms": 1796824924322,
+      "ts_utc": "2026-12-09 14:02:04 UTC",
+      "type": "PAPER_ENTRY",
+      "message": "[AUTO] Opened SHORT AVAXUSDT @ 5.769 | SL 5.832 | TP 5.511 | Notional $46.15",
+      "meta": {
+        "packet_id": "KRN-04F0532BF05E",
+        "p_dir": "1.0000",
+        "ev_net_pct": "0.023015"
+      }
+    },
+    {
+      "ts_ms": 1796824924321,
+      "ts_utc": "2026-12-09 14:02:04 UTC",
+      "type": "CYCLE_QUALIFIED",
+      "message": "Cycle (109973ms): #1 AVAXUSDT SHORT | P(dir)=1.0000 | EV=+2.30% | R:R=4.0954:1",
+      "meta": {
+        "symbol": "AVAXUSDT",
+        "direction": "SHORT",
+        "packet_id": "KRN-32275FEE3AE6"
+      }
+    },
+    {
+      "ts_ms": 1796821315466,
+      "ts_utc": "2026-12-09 13:01:55 UTC",
+      "type": "CYCLE_FLAT",
+      "message": "Cycle (103002ms): 0/9 qualified \u2014 FLAT (BNBUSDT: RISK_REWARD_FLOOR)",
+      "meta": {}
+    },
+    {
+      "ts_ms": 1796821264081,
+      "ts_utc": "2026-12-09 13:01:04 UTC",
+      "type": "AUTOTRADE_ON",
+      "message": "Hourly Pure Kronos auto-trade loop ENABLED (PC Paper mode).",
+      "meta": {}
+    },
+    {
+      "ts_ms": 1796819822022,
+      "ts_utc": "2026-12-09 12:37:02 UTC",
+      "type": "PAPER_EXIT",
+      "message": "Closed SHORT BTCUSDT [SL] @ 49118.6 | Net PnL $-0.62 | Equity $198.19",
+      "meta": {
+        "position_id": "POS-B6FA2B78",
+        "exit_reason": "SL",
+        "net_pnl_usd": "-0.62"
+      }
+    },
+    {
+      "ts_ms": 1796817733732,
+      "ts_utc": "2026-12-09 12:02:13 UTC",
+      "type": "CYCLE_QUALIFIED",
+      "message": "Cycle (120469ms): #1 BTCUSDT SHORT | P(dir)=1.0000 | EV=+1.78% | R:R=2.1760:1",
+      "meta": {
+        "symbol": "BTCUSDT",
+        "direction": "SHORT",
+        "packet_id": "KRN-F676D0D43729"
+      }
+    },
+    {
+      "ts_ms": 1796814102705,
+      "ts_utc": "2026-12-09 11:01:42 UTC",
+      "type": "PAPER_ENTRY",
+      "message": "[AUTO] Opened SHORT BTCUSDT @ 48548.4 | SL 49118.6 | TP 46906.0 | Notional $48.55",
+      "meta": {
+        "packet_id": "KRN-7AC403369406",
+        "p_dir": "1.0000",
+        "ev_net_pct": "0.018620"
+      }
+    },
+    {
+      "ts_ms": 1796814102704,
+      "ts_utc": "2026-12-09 11:01:42 UTC",
+      "type": "CYCLE_QUALIFIED",
+      "message": "Cycle (87849ms): #1 BTCUSDT SHORT | P(dir)=1.0000 | EV=+1.86% | R:R=2.8804:1",
+      "meta": {
+        "symbol": "BTCUSDT",
+        "direction": "SHORT",
+        "packet_id": "KRN-77184230A450"
+      }
+    },
+    {
+      "ts_ms": 1796811657030,
+      "ts_utc": "2026-12-09 10:20:57 UTC",
+      "type": "PAPER_EXIT",
+      "message": "Closed SHORT ETHUSDT [SL] @ 1453.34 | Net PnL $-0.59 | Equity $198.81",
+      "meta": {
+        "position_id": "POS-7C80C0B7",
+        "exit_reason": "SL",
+        "net_pnl_usd": "-0.59"
+      }
+    },
+    {
+      "ts_ms": 1796810534921,
+      "ts_utc": "2026-12-09 10:02:14 UTC",
+      "type": "CYCLE_QUALIFIED",
+      "message": "Cycle (121432ms): #1 BTCUSDT SHORT | P(dir)=0.9375 | EV=+1.40% | R:R=2.0524:1",
+      "meta": {
+        "symbol": "BTCUSDT",
+        "direction": "SHORT",
+        "packet_id": "KRN-993367C0CCA2"
+      }
+    },
+    {
+      "ts_ms": 1796806936943,
+      "ts_utc": "2026-12-09 09:02:16 UTC",
+      "type": "CYCLE_QUALIFIED",
+      "message": "Cycle (122161ms): #1 XRPUSDT SHORT | P(dir)=1.0000 | EV=+3.01% | R:R=4.2273:1",
+      "meta": {
+        "symbol": "XRPUSDT",
+        "direction": "SHORT",
+        "packet_id": "KRN-9440577336EE"
+      }
+    },
+    {
+      "ts_ms": 1796803300605,
+      "ts_utc": "2026-12-09 08:01:40 UTC",
+      "type": "PAPER_ENTRY",
+      "message": "[AUTO] Opened SHORT ETHUSDT @ 1437.53 | SL 1453.34 | TP 1378.76 | Notional $48.88",
+      "meta": {
+        "packet_id": "KRN-74BFC49D36D7",
+        "p_dir": "0.8750",
+        "ev_net_pct": "0.024564"
+      }
+    },
+    {
+      "ts_ms": 1796803300605,
+      "ts_utc": "2026-12-09 08:01:40 UTC",
+      "type": "CYCLE_QUALIFIED",
+      "message": "Cycle (86921ms): #1 ETHUSDT SHORT | P(dir)=0.8750 | EV=+2.46% | R:R=3.7173:1",
+      "meta": {
+        "symbol": "ETHUSDT",
+        "direction": "SHORT",
+        "packet_id": "KRN-8771E383CF5C"
+      }
+    },
+    {
+      "ts_ms": 1796800055372,
+      "ts_utc": "2026-12-09 07:07:35 UTC",
+      "type": "PAPER_EXIT",
+      "message": "Closed SHORT BTCUSDT [SL] @ 48090.8 | Net PnL $-0.60 | Equity $199.40",
+      "meta": {
+        "position_id": "POS-7FA56790",
+        "exit_reason": "SL",
+        "net_pnl_usd": "-0.60"
+      }
+    },
+    {
+      "ts_ms": 1796799744401,
+      "ts_utc": "2026-12-09 07:02:24 UTC",
+      "type": "CYCLE_QUALIFIED",
+      "message": "Cycle (130114ms): #1 BTCUSDT SHORT | P(dir)=1.0000 | EV=+2.06% | R:R=3.3350:1",
+      "meta": {
+        "symbol": "BTCUSDT",
+        "direction": "SHORT",
+        "packet_id": "KRN-2C73A58AF58D"
+      }
+    },
+    {
+      "ts_ms": 1796796106937,
+      "ts_utc": "2026-12-09 06:01:46 UTC",
+      "type": "PAPER_ENTRY",
+      "message": "[AUTO] Opened SHORT BTCUSDT @ 47544.7 | SL 48090.8 | TP 46330.4 | Notional $47.54",
+      "meta": {
+        "packet_id": "KRN-FCC522F76CB5",
+        "p_dir": "0.9375",
+        "ev_net_pct": "0.011872"
+      }
+    },
+    {
+      "ts_ms": 1796796106937,
+      "ts_utc": "2026-12-09 06:01:46 UTC",
+      "type": "CYCLE_QUALIFIED",
+      "message": "Cycle (94516ms): #1 BTCUSDT SHORT | P(dir)=0.9375 | EV=+1.19% | R:R=2.2236:1",
+      "meta": {
+        "symbol": "BTCUSDT",
+        "direction": "SHORT",
+        "packet_id": "KRN-8FB490A1F6C3"
+      }
+    },
+    {
+      "ts_ms": 1796792502734,
+      "ts_utc": "2026-12-09 05:01:42 UTC",
+      "type": "CYCLE_FLAT",
+      "message": "Cycle (88692ms): 0/9 qualified \u2014 FLAT (XRPUSDT: FIRST_PASSAGE_NET_EV)",
+      "meta": {}
+    },
+    {
+      "ts_ms": 1796790220194,
+      "ts_utc": "2026-12-09 04:23:40 UTC",
+      "type": "CYCLE_FLAT",
+      "message": "Cycle (89435ms): 0/9 qualified \u2014 FLAT (BTCUSDT: RISK_REWARD_FLOOR)",
+      "meta": {}
+    },
+    {
+      "ts_ms": 1796790115542,
+      "ts_utc": "2026-12-09 04:21:55 UTC",
+      "type": "CYCLE_FLAT",
+      "message": "Cycle (102035ms): 0/9 qualified \u2014 FLAT (XRPUSDT: RISK_REWARD_FLOOR)",
+      "meta": {}
+    },
+    {
+      "ts_ms": 1796790013503,
+      "ts_utc": "2026-12-09 04:20:13 UTC",
+      "type": "MODEL_LOADED",
+      "message": "Loaded pure Kronos checkpoint(s): kronos-mini, kronos-small (mode=two_stage)",
+      "meta": {}
+    },
+    {
+      "ts_ms": 1796764008830,
+      "ts_utc": "2026-12-08 21:06:48 UTC",
+      "type": "CYCLE_FLAT",
+      "message": "Cycle (46303ms): 0/9 qualified \u2014 FLAT (ETHUSDT: RISK_REWARD_FLOOR)",
+      "meta": {}
+    },
+    {
+      "ts_ms": 1796763962525,
+      "ts_utc": "2026-12-08 21:06:02 UTC",
+      "type": "AUTOTRADE_ON",
+      "message": "Hourly Pure Kronos auto-trade loop ENABLED (PC Paper mode).",
+      "meta": {}
+    },
+    {
+      "ts_ms": 1796763962524,
+      "ts_utc": "2026-12-08 21:06:02 UTC",
+      "type": "MODEL_LOADED",
+      "message": "Loaded pure Kronos checkpoint(s): kronos-mini, kronos-small (mode=two_stage)",
+      "meta": {}
+    }
+  ],
+  "config": {
+    "model_mode": "two_stage",
+    "horizon_bars": 12,
+    "stage_a_samples": 16,
+    "stage_b_samples": 16,
+    "temperature": 0.85,
+    "top_p": 0.9,
+    "min_consensus": "0.65",
+    "min_net_ev_pct": "0.0040",
+    "min_rr_ratio": "1.50"
+  }
+}

@@ -151,6 +151,39 @@ export function readJsonSafe<T>(filePath: string, fallback: T): T {
   return fallback;
 }
 
+export const LIVE_AUDIT_PATH = path.join(DATA_DIR, 'live_audit_summary.json');
+
+export interface LiveAuditSummaryData {
+  macro_trades?: Array<Record<string, unknown>>;
+  scalp_trades?: Array<Record<string, unknown>>;
+  [key: string]: unknown;
+}
+
+let cachedLiveAudit: {
+  checkedAt: number;
+  mtimeMs: number;
+  data: LiveAuditSummaryData;
+} | null = null;
+
+export function readLiveAuditSummaryCached(): LiveAuditSummaryData {
+  const now = Date.now();
+  if (cachedLiveAudit && now - cachedLiveAudit.checkedAt < 5000) {
+    return cachedLiveAudit.data;
+  }
+  try {
+    const stat = fs.statSync(LIVE_AUDIT_PATH);
+    if (cachedLiveAudit && cachedLiveAudit.mtimeMs === stat.mtimeMs) {
+      cachedLiveAudit.checkedAt = now;
+      return cachedLiveAudit.data;
+    }
+    const data = readJsonSafe<LiveAuditSummaryData>(LIVE_AUDIT_PATH, {});
+    cachedLiveAudit = { checkedAt: now, mtimeMs: stat.mtimeMs, data };
+    return data;
+  } catch {
+    return cachedLiveAudit?.data || {};
+  }
+}
+
 export function writeJsonSafe(filePath: string, data: unknown): void {
   try {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -724,10 +757,7 @@ export function buildYearlyAssetMatrix(
   };
 
   if (src === 'live') {
-    const audit = readJsonSafe<{ macro_trades?: Array<Record<string, unknown>>; scalp_trades?: Array<Record<string, unknown>> }>(
-      path.join(DATA_DIR, 'live_audit_summary.json'),
-      {}
-    );
+    const audit = readLiveAuditSummaryCached();
     const trades = [...(audit.macro_trades || []), ...(audit.scalp_trades || [])];
     for (const t of trades) {
       const sym = String(t.symbol || '').toUpperCase();
@@ -761,10 +791,7 @@ export function buildYearlyAssetMatrix(
       cell.net_pnl = cell.net_pnl.plus(npnl);
     }
   } else if (src === 'tiger') {
-    const audit = readJsonSafe<{ scalp_trades?: Array<Record<string, unknown>> }>(
-      path.join(DATA_DIR, 'live_audit_summary.json'),
-      {}
-    );
+    const audit = readLiveAuditSummaryCached();
     for (const t of audit.scalp_trades || []) {
       const sym = String(t.symbol || '').toUpperCase();
       const bkey = parseBucket(String(t.exit_time || t.entry_time || ''));

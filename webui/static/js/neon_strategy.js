@@ -6,26 +6,9 @@
     let neonDynamicMode = 'live'; // 'live' | 'win' | 'bleed'
     let neonLatestAiPatch = null;
 
-    function escapeHtml(str) {
-        return String(str ?? '')
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;');
-    }
-
-    function fmtUsd(val, showSign) {
-        const num = Number(val || 0);
-        const sign = showSign ? (num > 0 ? '+' : num < 0 ? '-' : '') : (num < 0 ? '-' : '');
-        return `${sign}$${Math.abs(num).toFixed(2)}`;
-    }
-
-    function fmtPrice(val) {
-        const n = Number(val || 0);
-        if (n >= 1000) return `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-        if (n >= 1) return `$${n.toFixed(4)}`;
-        return `$${n.toFixed(6)}`;
-    }
+    const escapeHtml = (str) => window.KronosUI.escapeHtml(str);
+    const fmtUsd = (val, showSign) => window.KronosUI.fmtUsd(val, showSign);
+    const fmtPrice = (val) => window.KronosUI.fmtPrice(val);
 
     function setElText(id, text) {
         const el = document.getElementById(id);
@@ -181,12 +164,18 @@
 
     function renderBacktestResult(bt) {
         if (!bt) return;
-        setElText('neon-bt-source', `${bt.symbol} · ${bt.regime_mode === 'MIRRORED_BULL_STRESS' ? 'Mirrored Bull Stress Test' : 'Real Market 1h OHLCV'} · ${bt.source}`);
-        setElText('neon-bt-wr', `${bt.win_rate_pct}% (${bt.wins}W / ${bt.losses}L)`);
+        const verdictBadge = bt.honesty_verdict ? ` · ${bt.honesty_verdict}` : '';
+        setElText('neon-bt-source', `${bt.symbol} · ${bt.regime_mode === 'MIRRORED_BULL_STRESS' ? 'Mirrored Bull Stress Test' : 'Real Market 1h OHLCV'} · ${bt.source}${verdictBadge}`);
+        const beTag = typeof bt.breakeven_win_rate_pct === 'number' ? ` · BE ${bt.breakeven_win_rate_pct}%` : '';
+        setElText('neon-bt-wr', `${bt.win_rate_pct}% (${bt.wins}W / ${bt.losses}L${beTag})`);
         setElText('neon-bt-pf', `${bt.profit_factor}x`);
         setElText('neon-bt-net', `${fmtUsd(bt.net_pnl_usd, true)} (${bt.net_return_pct >= 0 ? '+' : ''}${bt.net_return_pct}%)`);
         setElText('neon-bt-dd', `-${fmtUsd(bt.max_drawdown_usd, false)} (${bt.max_drawdown_pct}%)`);
-        setElText('neon-bt-fees', `${fmtUsd(bt.total_fees_usd, false)} (${bt.fee_drag_pct}% drag)`);
+        const slipFundNote =
+            typeof bt.total_slippage_usd === 'number'
+                ? ` · Slip $${Number(bt.total_slippage_usd).toFixed(2)} + Fund $${Number(bt.total_funding_usd || 0).toFixed(2)}`
+                : '';
+        setElText('neon-bt-fees', `${fmtUsd(bt.total_fees_usd, false)} (${bt.fee_drag_pct}% drag${slipFundNote})`);
 
         const netEl = document.getElementById('neon-bt-net');
         if (netEl) netEl.className = `card-value ${bt.net_pnl_usd >= 0 ? 'text-pos' : 'text-neg'}`;

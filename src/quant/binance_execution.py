@@ -477,8 +477,11 @@ class BinanceAtomicExecutor:
         pnl = pos.realized_pnl_usd
         return_pct = ((pnl / entry_val) * Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if entry_val > 0 else Decimal("0.00")
 
+        bot_tag = self.get_bot_for_symbol(pos.symbol) or ("LIGHTNING" if str(pos.position_id).startswith("SCALP") else "MACRO")
         record = {
             "trade_id": pos.position_id,
+            "bot_id": bot_tag,
+            "bot_tag": bot_tag,
             "symbol": pos.symbol,
             "side": pos.side,
             "entry_price": float(pos.entry_price),
@@ -499,6 +502,29 @@ class BinanceAtomicExecutor:
         }
         self.closed_trades.append(record)
         self._save_paper_state()
+        try:
+            from src.quant.unified_trade_reporter import report_unified_trade
+            report_unified_trade(
+                trade_id=f"PAPER_{pos.position_id}",
+                bot_id=bot_tag,
+                symbol=pos.symbol,
+                side=pos.side,
+                execution_mode="PAPER",
+                entry_price=pos.entry_price,
+                exit_price=effective_exit,
+                quantity=pos.quantity,
+                notional_usd=pos.quantity * pos.entry_price,
+                fee_usd=pos.entry_fee_usd + pos.exit_fee_usd,
+                slippage_usd=pos.slippage_usd,
+                gross_pnl_usd=pos.gross_pnl_usd,
+                realized_pnl_usd=pnl,
+                return_pct=return_pct,
+                exit_reason=reason,
+                entry_time=record["entry_time"],
+                close_time=record["close_time"],
+            )
+        except Exception:
+            pass
         return record
 
     def get_current_equity(self) -> Decimal:
