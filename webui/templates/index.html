@@ -20,6 +20,7 @@
     <link rel="stylesheet" href="/static/css/terminal.css">
     <link rel="stylesheet" href="/static/css/swarm_deck.css">
     <link rel="stylesheet" href="/static/css/tiger_radar.css">
+    <link rel="stylesheet" href="/static/css/kronos_bot_dash.css">
 </head>
 <body>
 
@@ -655,295 +656,125 @@
     </div>
 
     <!-- ======================================================================= -->
-    <!-- VIEW 2: NEURAL FORECASTER (CURRENT WORKSPACE) -->
+    <!-- VIEW 2: PURE KRONOS-AI BOT DASHBOARD (DEDICATED NEURAL FORECASTER)     -->
     <!-- ======================================================================= -->
-        <!-- ======================================================================= -->
-    <!-- VIEW 2: KRONOS FORECAST WORKSTATION (INSTITUTIONAL QUANT SUITE)        -->
-    <!-- ======================================================================= -->
-        <div id="view-forecaster" class="app-view" style="display: none;">
-        <div class="ws-root">
+    <div id="view-forecaster" class="app-view" style="display: none;">
+        <div class="kb-root">
 
-            <!-- Top Header Banner & Fast Selectors -->
-            <div class="ws-top-banner">
-                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                    <span class="ws-badge-agents">KRONOS • AGENTS</span>
-                    <span class="ws-pill-live"><span class="pulse-dot"></span> LIVE STREAMING</span>
-                    <div style="display: flex; gap: 4px; margin-left: 6px;">
-                        <button class="ws-asset-pill active" id="ws-pill-BTC" onclick="switchWorkstationAsset('BTCUSDT')">BTC</button>
-                        <button class="ws-asset-pill" id="ws-pill-ETH" onclick="switchWorkstationAsset('ETHUSDT')">ETH</button>
-                        <button class="ws-asset-pill" id="ws-pill-SOL" onclick="switchWorkstationAsset('SOLUSDT')">SOL</button>
-                        <button class="ws-asset-pill" id="ws-pill-XRP" onclick="switchWorkstationAsset('XRPUSDT')">XRP</button>
-                        <button class="ws-asset-pill" id="ws-pill-PEPE" onclick="switchWorkstationAsset('PEPEUSDT')">PEPE</button>
-                    </div>
-                    <div style="display: flex; gap: 4px; margin-left: 4px;">
-                        <span class="ws-chip" style="color: #38bdf8; border-color: rgba(56,189,248,0.4);">15M</span>
-                        <span class="ws-chip" style="color: #facc15; border-color: rgba(250,204,21,0.4);">1H</span>
-                        <span class="ws-chip">4H</span>
-                    </div>
+            <!-- ZONE 1: TOP COMMAND BAR -->
+            <div class="kb-cmd-bar">
+                <div class="kb-cmd-group">
+                    <span class="kb-state-pill state-warn" id="kb-state-pill"><span class="kb-dot"></span> UNLOADED FLAT</span>
+                    <span class="kb-chip kb-mono" id="kb-model-chip">No Model Loaded (Fail-Closed FLAT)</span>
+                    <span class="kb-chip kb-mono" id="kb-next-close">Next 1h close: --:--</span>
                 </div>
-                <div class="ws-header-title">KRONOS QUANT FORECAST TERMINAL</div>
-                <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
-                    <span id="ws-header-index" style="font-size: 11px; font-weight: 700; color: #10b981;">INDEX 83,280.2 (+0.73%)</span>
-                    <span id="ws-header-clock" style="font-size: 11px; color: #94a3b8; font-family: var(--font-mono);">--:--:-- UTC</span>
-                    <button class="ws-btn-tool" onclick="toggleAdvancedSettings()">⚙️ Model & Config</button>
+                <div class="kb-cmd-group">
+                    <span class="kb-chip kb-mono" id="kb-equity-chip">PC_PAPER · $200.00 · Slots 0/1</span>
+                    <select id="kb-model-mode" class="kb-select" title="Select Pure Kronos inference mode">
+                        <option value="two_stage" selected>Two-Stage (Mini → Small)</option>
+                        <option value="mini">Kronos-mini (4.1M · Fast CPU)</option>
+                        <option value="small">Kronos-small (24.7M · 512 ctx)</option>
+                    </select>
+                    <button type="button" id="kb-btn-start-live-paper" class="kb-btn kb-btn-success" onclick="kbStartLivePaper()" title="One-click: load Kronos models, enable hourly auto-trade + 15s live mark monitor, and scan now">▶ Start Live Paper Bot</button>
+                    <button type="button" id="kb-btn-load-model" class="kb-btn" onclick="kbLoadModel()">Load Model</button>
+                    <button type="button" id="kb-btn-run-cycle" class="kb-btn kb-btn-primary" onclick="kbRunCycle()" disabled>Run Cycle Now</button>
+                    <button type="button" id="kb-btn-autotrade" class="kb-btn" onclick="kbToggleAutoTrade()">Auto-Trade: OFF</button>
+                    <button type="button" id="kb-btn-flatten" class="kb-btn kb-btn-danger" onclick="kbFlattenAll()">Flatten</button>
+                    <button type="button" id="kb-btn-reset" class="kb-btn" onclick="kbResetPaper()" title="Reset PC paper account to $200.00">Reset $200</button>
                 </div>
             </div>
 
-            <!-- Collapsible Advanced Model Controls Drawer -->
-            <div id="ws-advanced-drawer" style="display: none;">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid #1e293b; padding-bottom: 8px;">
-                    <h3 style="font-size: 13px; color: #38bdf8; font-weight: 700; text-transform: uppercase;">Kronos Model & Inference Settings</h3>
-                    <button class="ws-btn-tool" onclick="toggleAdvancedSettings()">Close ✕</button>
-                </div>
-                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px;">
-                    <div class="form-group" style="margin-bottom: 0;">
-                        <label for="model-select" style="font-size: 11px;">Select Model:</label>
-                        <select id="model-select">
-                            <option value="kronos-base" selected>Kronos-base (102.3M)</option>
-                        </select>
-                        <button id="load-model-btn" class="btn btn-secondary" style="margin-top: 6px; padding: 4px 8px; font-size: 11px;">Reload Model</button>
-                        <div id="model-status" class="status info" style="display: none; font-size: 10px; margin-top: 4px;"></div>
-                    </div>
-                    <div class="form-group" style="margin-bottom: 0;">
-                        <label for="device-select" style="font-size: 11px;">Device:</label>
-                        <select id="device-select">
-                            <option value="cpu">CPU</option>
-                            <option value="cuda">CUDA (NVIDIA GPU)</option>
-                            <option value="mps">MPS (Apple Silicon)</option>
-                        </select>
-                    </div>
-                    <div class="form-group" style="margin-bottom: 0;">
-                        <label for="binance-asset-select" style="font-size: 11px;">Crypto Asset:</label>
-                        <select id="binance-asset-select">
-                            <option value="BTCUSDT" selected>Bitcoin (BTC/USDT)</option>
-                            <option value="ETHUSDT">Ethereum (ETH/USDT)</option>
-                            <option value="SOLUSDT">Solana (SOL/USDT)</option>
-                            <option value="BNBUSDT">BNB (BNB/USDT)</option>
-                            <option value="DOGEUSDT">Dogecoin (DOGE/USDT)</option>
-                            <option value="XRPUSDT">Ripple (XRP/USDT)</option>
-                            <option value="AVAXUSDT">Avalanche (AVAX/USDT)</option>
-                            <option value="SUIUSDT">Sui Network (SUI/USDT)</option>
-                            <option value="PEPEUSDT">Pepe Spot (PEPE/USDT)</option>
-                            <option value="1000PEPEUSDT">1000PEPE Futures (1000PEPE/USDT)</option>
-                            <option value="NEARUSDT">NEAR Protocol (NEAR/USDT)</option>
-                            <option value="LINKUSDT">Chainlink (LINK/USDT)</option>
-                        </select>
-                        <div style="display: flex; gap: 6px; margin-top: 6px;">
-                            <select id="binance-interval-select" style="font-size: 11px; flex: 1;">
-                                <option value="15m">15m</option>
-                                <option value="1h" selected>1h</option>
-                                <option value="5m">5m</option>
-                                <option value="4h">4h</option>
-                            </select>
-                            <select id="binance-limit-select" style="font-size: 11px; flex: 1;">
-                                <option value="520" selected>520</option>
-                                <option value="1000">1000</option>
-                            </select>
-                        </div>
-                        <button id="fetch-binance-btn" class="btn" style="margin-top: 6px; padding: 4px 8px; font-size: 11px; width: 100%; background: #2563eb; color: white;">Fetch Binance Data</button>
-                    </div>
-                    <div class="form-group" style="margin-bottom: 0;">
-                        <div class="slider-container" style="margin-bottom: 8px;">
-                            <label for="lookback-slider" style="font-size: 11px;">Lookback: <span id="lookback-value">400</span></label>
-                            <input type="range" id="lookback-slider" class="slider" min="100" max="512" value="400">
-                        </div>
-                        <div class="slider-container" style="margin-bottom: 8px;">
-                            <label for="pred-len-slider" style="font-size: 11px;">Pred Horizon: <span id="pred-len-value">120</span></label>
-                            <input type="range" id="pred-len-slider" class="slider" min="10" max="120" value="120">
-                        </div>
-                        <button id="predict-btn" class="btn btn-primary" style="padding: 6px 12px; font-size: 11px; width: 100%;">Run Neural Inference</button>
-                    </div>
-                </div>
-                <!-- Hidden elements to maintain script compatibility -->
-                <div style="display: none;">
-                    <select id="data-file-select"></select>
-                    <button id="load-data-btn"></button>
-                    <div id="data-info">
-                        <span id="data-rows"></span><span id="data-cols"></span>
-                        <span id="data-price-range"></span><span id="data-timeframe"></span>
-                        <div id="data-time-range"></div><div id="data-prediction-cols"></div>
-                    </div>
-                    <input id="temperature-input" value="1.0">
-                    <input id="top-p-input" value="0.9">
-                    <select id="sample-count-select"><option value="1">1</option></select>
-                    <tbody id="comparison-tbody"></tbody>
-                    <div id="tv-chart-container"></div>
-                </div>
-            </div>
+            <!-- MAIN WORKSPACE: ZONE 2 (LEFT RAIL) + ZONES 3 & 4 (HERO + CONE CHART) -->
+            <div class="kb-main-grid">
 
-            <!-- MAIN WORKSPACE CONTAINER -->
-            <div id="ws-interactive-workspace">
+                <!-- ZONE 2: CROSS-SECTIONAL RANKED WATCHLIST RAIL -->
+                <div class="kb-panel">
+                    <div class="kb-panel-hdr">
+                        <span>WATCHLIST · RANKED BY NET EV</span>
+                        <span class="kb-mono" style="font-size:10px;color:#64748b;">PURE KRONOS</span>
+                    </div>
+                    <div class="kb-watchlist" id="kb-watchlist-body">
+                        <div style="padding:16px;color:#64748b;font-size:12px;">Loading Pure Kronos watchlist...</div>
+                    </div>
+                </div>
 
-                <!-- 1. TOP FRAME: PRIMARY FORECAST CHART -->
-                <div id="ws-top-chart-frame">
-                    
-                    <!-- Top-Left HUD Overlay -->
-                    <div class="ws-hud-topleft">
-                        <div class="ws-hud-asset-sub" id="ws-hud-symbol-window">BTC 1H · LIVE UTC</div>
-                        <div class="ws-hud-timer" id="ws-overlay-timer">T-50:04</div>
-                        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 2px;">
-                            <span class="ws-hud-walkforward" style="margin-top: 0;">WALK-FORWARD 2/5</span>
-                            <div style="display: flex; gap: 4px; pointer-events: auto; flex-wrap: wrap;">
-                                <span class="ws-chip" style="color: #22d3ee; border-color: rgba(34,211,238,0.6); font-weight: 700; cursor: pointer;" onclick="toggleIndicator('ema7')" id="chip-ema7" title="Click to toggle EMA 7">EMA 7</span>
-                                <span class="ws-chip" style="color: #f59e0b; border-color: rgba(245,158,11,0.6); font-weight: 700; cursor: pointer;" onclick="toggleIndicator('ema21')" id="chip-ema21" title="Click to toggle EMA 21">EMA 21</span>
-                                <span class="ws-chip" style="color: #eab308; border-color: rgba(234,179,8,0.6); font-weight: 700; cursor: pointer;" onclick="toggleIndicator('vwap')" id="chip-vwap" title="Click to toggle VWAP">VWAP</span>
-                                <span class="ws-chip" style="color: #facc15; border-color: rgba(250,204,21,0.6); font-weight: 700; cursor: pointer;" onclick="toggleIndicator('monteCarlo')" id="chip-mc" title="Click to toggle Monte Carlo Fan">MONTE CARLO</span>
-                                <span class="ws-chip" style="color: #e879f9; border-color: rgba(232,121,249,0.7); font-weight: 700; cursor: pointer;" onclick="toggleIndicator('hvnPoc')" id="chip-hvnpoc" title="Toggle Volume Profile, HVN Shelves, VAH/VAL &amp; Neon Magenta POC Line">HVN + POC</span>
-                                <span class="ws-chip" style="color: #34d399; border-color: rgba(52,211,153,0.7); font-weight: 700; cursor: pointer;" onclick="toggleIndicator('domWalls')" id="chip-domwalls" title="Toggle Passive DOM Walls, Spoof Flags &amp; BOT-07 Brackets">DOM WALLS</span>
-                                <button type="button" class="ws-chip" id="ws-hvn-stream-btn" onclick="toggleWorkstationHvnStream()" style="color: #10b981; border-color: rgba(16,185,129,0.7); background: rgba(16,185,129,0.12); font-weight: 800; cursor: pointer;" title="Start/Stop PC Read-Only Binance WS (@aggTrade + @depth20@100ms) for Live BTC HVN/POC Overlay">● LIVE HVN FEED</button>
+                <!-- RIGHT CORE COLUMN -->
+                <div class="kb-right-col">
+
+                    <!-- ZONE 3: FORECAST & 6-GATE HERO CARD -->
+                    <div class="kb-hero">
+                        <div class="kb-hero-top">
+                            <div>
+                                <div id="kb-hero-title" class="kb-mono" style="font-size:13px;font-weight:800;color:#f8fafc;">BTCUSDT · Awaiting closed bars</div>
+                                <div id="kb-hero-provenance" class="kb-mono" style="font-size:11px;color:#fbbf24;margin-top:2px;">Source: UNLOADED (fail-closed FLAT)</div>
+                            </div>
+                            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                                <span id="kb-hero-verdict" class="kb-badge kb-badge-flat">IDLE · AWAITING SCAN</span>
+                                <button type="button" id="kb-btn-paper-ticket" class="kb-btn kb-btn-success" onclick="kbExecutePaperTicket()" disabled>Paper Ticket Blocked (IDLE)</button>
                             </div>
                         </div>
-                    </div>
 
-                    <!-- Top-Right HUD Overlay -->
-                    <div class="ws-hud-topright">
-                        <div class="ws-hud-replay-bar">
-                            <span>DOWN · REPLAY vs KRONOS</span>
-                            <div class="ws-hud-progress-track"><div class="ws-hud-progress-fill"></div></div>
-                            <span style="color: #facc15;">replay 60.0</span>
+                        <div class="kb-hero-stats">
+                            <div class="kb-stat-box">
+                                <div class="kb-stat-lbl">Consensus P(dir)</div>
+                                <div class="kb-stat-val kb-mono" id="kb-val-pdir">--</div>
+                            </div>
+                            <div class="kb-stat-box">
+                                <div class="kb-stat-lbl">First-Passage TP / SL</div>
+                                <div class="kb-stat-val kb-mono" id="kb-val-ptp">--</div>
+                            </div>
+                            <div class="kb-stat-box">
+                                <div class="kb-stat-lbl">Net EV (After Costs)</div>
+                                <div class="kb-stat-val kb-mono" id="kb-val-ev">--</div>
+                            </div>
+                            <div class="kb-stat-box">
+                                <div class="kb-stat-lbl">Bracket R:R</div>
+                                <div class="kb-stat-val kb-mono" id="kb-val-rr">--</div>
+                            </div>
+                            <div class="kb-stat-box">
+                                <div class="kb-stat-lbl">Cone Dispersion</div>
+                                <div class="kb-stat-val kb-mono" id="kb-val-disp">--</div>
+                            </div>
+                            <div class="kb-stat-box">
+                                <div class="kb-stat-lbl">Signal Age / TTL</div>
+                                <div class="kb-stat-val kb-mono" id="kb-val-age">--</div>
+                            </div>
                         </div>
-                        <div class="ws-hud-edge-badge">
-                            <span id="ws-confluence-badge">CONFLUENCE: SCANNING</span>
-                            <span class="ws-hud-kronos-score" id="ws-kronos-score-lbl">kronos 50.0</span>
-                        </div>
-                        <div class="ws-hud-model-details">
-                            <div style="color: #facc15; font-weight: 700;">WALK-FORWARD 2/5</div>
-                            <div>real +24h inside p10-p90 · last so far</div>
-                            <div>1,000 futures · Kronos-small 24.7M</div>
-                        </div>
-                    </div>
 
-                    <!-- Floating Navigation Controls HUD -->
-                    <div class="ws-chart-nav-hud">
-                        <button class="ws-nav-btn" onclick="resetChartNav()" title="Fit content / Reset pan &amp; zoom">⟲ Reset</button>
-                        <button class="ws-nav-btn" onclick="zoomChart(1.2)" title="Zoom in horizontally (time)">+</button>
-                        <button class="ws-nav-btn" onclick="zoomChart(0.83)" title="Zoom out horizontally (time)">−</button>
-                        <button class="ws-nav-btn" onclick="zoomChartVertical(1.25)" title="Stretch price axis vertically (or drag UP on right price scale)">↕ +</button>
-                        <button class="ws-nav-btn" onclick="zoomChartVertical(0.80)" title="Compress price axis vertically (or drag DOWN on right price scale)">↕ −</button>
-                        <button class="ws-nav-btn" onclick="panChart(-80)" title="Pan left">◄ Pan</button>
-                        <button class="ws-nav-btn" onclick="panChart(80)" title="Pan right">Pan ►</button>
-                    </div>
-
-                    <!-- Main Chart Canvas Wrapper -->
-                    <div id="mc-canvas-wrapper">
-                        <canvas id="canvas-main-chart"></canvas>
-                    </div>
-                </div>
-
-                <!-- 2. MID-DIVIDER SIGNAL TAPE -->
-                <div class="ws-signal-ribbon">
-                    <div class="ws-signal-text">
-                        <span id="ws-signal-ribbon-text">&gt; KRONOS + BOT-07 STREAMING · awaiting live confluence · next candle <span id="ws-signal-timer-text">50:04</span></span>
-                    </div>
-                    <button class="ws-signal-badge-btn" onclick="placeWorkstationPaperOrder()">SIGNAL</button>
-                </div>
-
-                <!-- 3. HORIZONTAL RESIZABLE SPLITTER -->
-                <div class="ws-h-splitter" id="ws-h-splitter" title="Drag up/down to resize chart vs bottom panes"></div>
-
-                <!-- 4. BOTTOM WORKSTATION (3 MODULAR DRAGGABLE PANES) -->
-                <div id="ws-bottom-panes-frame">
-
-                    <!-- PANE 1: 01 HEAT MAP -->
-                    <div class="ws-subpane" id="pane-heatmap">
-                        <div class="ws-subpane-header">
-                            <span style="color: #f8fafc; font-weight: 800;">01 L2 DOM HEATMAP + POC</span>
-                            <span id="hm-live-subtitle" style="color: #64748b; font-size: 10px;">@depth20@100ms · Standby</span>
-                        </div>
-                        <div style="padding: 2px 8px; font-size: 9.5px; color: #94a3b8; font-family: var(--font-mono); background: #080c14; border-bottom: 1px solid #151d2c; display: flex; justify-content: space-between;">
-                            <span id="hm-asset-tag">BTC/USDT</span>
-                            <span id="hm-poc-tag" style="color: #e879f9;">POC: --</span>
-                        </div>
-                        <div class="ws-subpane-body" id="hm-canvas-wrapper" style="cursor: grab;">
-                            <canvas id="canvas-heatmap"></canvas>
+                        <div class="kb-gates-row" id="kb-gates-row">
+                            <span class="kb-gate-pill">Load Kronos model &amp; run scan cycle to evaluate 6 entry gates</span>
                         </div>
                     </div>
 
-                    <!-- VERTICAL SPLITTER 1 -->
-                    <div class="ws-v-splitter" id="ws-v-splitter-1" title="Drag left/right to resize Heat Map"></div>
-
-                    <!-- PANE 2: 02 FLOW -->
-                    <div class="ws-subpane" id="pane-flow">
-                        <div class="ws-subpane-header">
-                            <span style="color: #38bdf8; font-weight: 800;">02 FOOTPRINT CVD (+buy/-sell)</span>
-                            <span id="flow-live-subtitle" style="color: #64748b; font-size: 10px;">@aggTrade · Standby</span>
+                    <!-- ZONE 4: PRIMARY KRONOS MULTI-PATH CONE CHART -->
+                    <div class="kb-panel kb-chart-panel">
+                        <div class="kb-chart-toolbar">
+                            <span class="kb-mono" style="font-size:11px;color:#cbd5e1;">REAL CLOSED 1H CANDLES + KRONOS p10/p25/p50/p75/p90 CONE</span>
+                            <div style="display:flex;gap:6px;">
+                                <button type="button" id="kb-tog-paths" class="kb-btn" style="padding:3px 8px;font-size:10.5px;" onclick="kbToggleChartOpt('paths')">Sample Paths</button>
+                                <button type="button" id="kb-tog-bracket" class="kb-btn" style="padding:3px 8px;font-size:10.5px;" onclick="kbToggleChartOpt('bracket')">Entry / SL / TP</button>
+                            </div>
                         </div>
-                        <div class="ws-subpane-body" id="flow-canvas-wrapper" style="flex: 1; cursor: grab;">
-                            <canvas id="canvas-flow"></canvas>
+                        <div class="kb-canvas-host" id="kb-canvas-host">
+                            <canvas id="kb-canvas-static"></canvas>
+                            <canvas id="kb-canvas-crosshair"></canvas>
+                            <div class="kb-canvas-overlay-msg" id="kb-chart-overlay"></div>
                         </div>
-                        <!-- Order Flow Breakdown Table -->
-                        <table class="ws-flow-table">
-                            <thead>
-                                <tr>
-                                    <th>trade size</th>
-                                    <th>buy %</th>
-                                    <th>sell %</th>
-                                </tr>
-                            </thead>
-                            <tbody id="ws-flow-tbody">
-                                <tr>
-                                    <td>5+</td>
-                                    <td style="color: #38bdf8;">■ 0.0 %</td>
-                                    <td style="color: #f97316;">■ 0.0 %</td>
-                                </tr>
-                                <tr>
-                                    <td>1-5</td>
-                                    <td style="color: #38bdf8;">■ 0.0 %</td>
-                                    <td style="color: #f97316;">■ 0.0 %</td>
-                                </tr>
-                                <tr>
-                                    <td>0.25-1</td>
-                                    <td style="color: #38bdf8;">■ 0.0 %</td>
-                                    <td style="color: #f97316;">■ 0.0 %</td>
-                                </tr>
-                                <tr>
-                                    <td>0.05-0.25</td>
-                                    <td style="color: #38bdf8;">■ 0.0 %</td>
-                                    <td style="color: #f97316;">■ 0.0 %</td>
-                                </tr>
-                                <tr>
-                                    <td>&lt; 0.05</td>
-                                    <td style="color: #38bdf8;">■ 0.0 %</td>
-                                    <td style="color: #f97316;">■ 0.0 %</td>
-                                </tr>
-                                <tr>
-                                    <td colspan="3" style="text-align: left; color: #64748b; border-top: 1px solid #1a2333; padding: 3px 6px;">
-                                        — live stream standby · awaiting ticks
-                                    </td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
-
-                    <!-- VERTICAL SPLITTER 2 -->
-                    <div class="ws-v-splitter" id="ws-v-splitter-2" title="Drag left/right to resize Sim Log"></div>
-
-                    <!-- PANE 3: AGENT SIM LOG -->
-                    <div class="ws-subpane" id="pane-agent-log">
-                        <div class="ws-subpane-header">
-                            <span style="color: #facc15; font-weight: 800;">* CLAUDE CODE / AGENT SIM LOG</span>
-                            <span style="color: #64748b; font-size: 10px;">opus 5.5 · SIM log</span>
-                        </div>
-                        <div id="agent-sim-log-stream">
-                            <!-- Populated with color-coded Monte Carlo path outcomes -->
-                        </div>
-                        <button class="ws-btn-paper-order" onclick="placeWorkstationPaperOrder()">
-                            <span>&gt; place the paper order</span>
-                            <span style="font-size: 10px; color: #94a3b8;">[EXECUTE]</span>
-                        </button>
                     </div>
 
                 </div>
+            </div>
 
-                <!-- 5. BOTTOM STATUS FOOTER -->
-                <div class="ws-status-footer">
-                    <div style="display: flex; align-items: center; gap: 8px;">
-                        <span id="ws-footer-asset">BTC/USD · 1h · Binance Futures</span>
-                        <span class="ws-badge-paper">PAPER</span>
-                    </div>
-                    <div>@carm1nee · KRONOS QUANT CORE</div>
+            <!-- ZONE 5: BOTTOM 3-TAB OPERATIONAL DRAWER -->
+            <div class="kb-drawer">
+                <div class="kb-tabs-bar">
+                    <button type="button" class="kb-tab-btn active" data-tab="positions" onclick="kbSwitchTab('positions')">1. Active Position &amp; Risk Ledger</button>
+                    <button type="button" class="kb-tab-btn" data-tab="audit" onclick="kbSwitchTab('audit')">2. Decision &amp; Execution Audit Log</button>
+                    <button type="button" class="kb-tab-btn" data-tab="lab" onclick="kbSwitchTab('lab')">3. Calibration, Replay &amp; Kronos Knobs</button>
                 </div>
-
+                <div class="kb-tab-body" id="kb-drawer-body">
+                    <div style="color:#64748b;font-size:12px;">Awaiting bot state...</div>
+                </div>
             </div>
 
         </div>
@@ -2737,7 +2568,12 @@
                 </div>
                 <div class="control-metric-group">
                     <span class="control-metric-label">6-GATE APPROVED</span>
-                    <span class="control-metric-val text-pos" id="neon-live-approved">0 / 5</span>
+                    <span class="control-metric-val text-pos" id="neon-live-approved">0 / 21</span>
+                </div>
+                <div class="control-metric-group">
+                    <span class="control-metric-label">AWS / TRADFI</span>
+                    <span class="control-metric-val" id="neon-aws-sync-badge">Checking AWS...</span>
+                    <span class="control-metric-val text-muted" id="neon-tradfi-watch-pill" style="font-size:11px;margin-left:6px;">--</span>
                 </div>
             </div>
             <div class="control-bar-actions">
@@ -2775,28 +2611,23 @@
             </div>
         </div>
 
-        <!-- NEON v2.0 Dynamic Adaptive Quant Engine & AI-Assisted Bleed Auditor -->
+        <!-- NEON Real-Time AWS Risk Defenses, Bleed Monitor & AI Auditor -->
         <div class="panel" id="neon-dynamic-ai-panel" data-drag-item="neon-dynamic-ai" data-collapsible="true">
             <div class="panel-header neon-eq-header">
                 <div class="panel-header-left">
                     <div class="panel-title-group">
-                        <span class="panel-title">NEON v2.0 Dynamic Adaptive Engine &amp; AI Bleed Auditor</span>
-                        <span class="panel-subtitle" id="neon-dyn-subtitle">Real-time volatility &amp; Kelly scaling · Drawdown bleed circuit · AI root-cause diagnosis &amp; 1-click surgical patching</span>
+                        <span class="panel-title">NEON Live AWS Risk Defenses &amp; AI Bleed Auditor</span>
+                        <span class="panel-subtitle" id="neon-dyn-subtitle">Real-time AWS ledger bleed metrics · Jump-Diffusion BPV/RV Kelly · Storm Protocol · L#25 Clamp · TradFi DST Watch</span>
                     </div>
                 </div>
                 <div class="panel-header-actions neon-eq-controls">
-                    <div class="neon-seg-group" role="group" aria-label="Dynamic telemetry mode">
-                        <button type="button" id="neon-bleed-mode-live" class="neon-seg-btn active" onclick="setNeonDynamicTelemetryMode('live')">Live Telemetry</button>
-                        <button type="button" id="neon-bleed-mode-win" class="neon-seg-btn" onclick="setNeonDynamicTelemetryMode('win')">Win Simulation</button>
-                        <button type="button" id="neon-bleed-mode-drill" class="neon-seg-btn" onclick="setNeonDynamicTelemetryMode('bleed')">Bleed Stress Drill</button>
-                    </div>
-                    <button type="button" id="neon-dyn-adapt-btn" class="btn-secondary btn-sm" onclick="toggleNeonDynamicFlag('dynamic_adaptation_enabled')">Auto-Adapt: ON</button>
-                    <button type="button" id="neon-dyn-guard-btn" class="btn-secondary btn-sm" onclick="toggleNeonDynamicFlag('auto_bleed_guard_enabled')">Bleed Guard: ON</button>
-                    <button type="button" class="btn-secondary btn-sm" onclick="loadNeonDynamicState()">Refresh</button>
+                    <button type="button" class="btn-secondary btn-sm" onclick="loadNeonDynamicState()">Refresh AWS Telemetry</button>
                 </div>
             </div>
 
             <div class="panel-body-collapsible">
+                <!-- Active Live AWS Defenses Strip -->
+                <div id="neon-active-defenses-bar" style="display:flex;flex-wrap:wrap;gap:8px;padding:10px 18px 2px;font-size:11px;"></div>
                 <!-- Band 1: Hairline Dynamic Microstructure & Bleed Health Strip -->
                 <div class="neon-dyn-health-strip">
                     <div class="neon-eq-stat">
@@ -2909,208 +2740,17 @@
             </div>
         </div>
 
-        <!-- NEON Dual-Bot Win Simulator (NEON-5 Trend Hunter + NEON-6 Maker Arbiter) -->
-        <div class="panel" id="neon-win-sim-panel" data-drag-item="neon-win-sim" data-collapsible="true">
-            <div class="panel-header neon-eq-header">
-                <div class="panel-header-left">
-                    <div class="panel-title-group">
-                        <span class="panel-title">NEON Bots Near-Realistic Execution &amp; Win Simulator (NEON-5 &amp; NEON-6)</span>
-                        <span class="panel-subtitle" id="neon-win-subtitle">Empirical Tier-1 bootstrap · 4-state Markov regimes · Taker SL slippage, 8h funding &amp; missed limit fills</span>
-                    </div>
-                </div>
-                <div class="panel-header-actions neon-eq-controls">
-                    <select id="neon-win-scenario" class="neon-eq-select" aria-label="Win simulation scenario" onchange="runNeonWinSimulationUI({ scenario: this.value })">
-                        <option value="REALISTIC_LIVE_FRICTION" selected>Near-Realistic Live Friction</option>
-                        <option value="FAVORABLE_TREND_REALISTIC">Favorable Trend (Real Friction)</option>
-                        <option value="CHOP_STRESS_REALISTIC">Chop &amp; Vol-Shock Stress</option>
-                        <option value="IDEAL_ZERO_FRICTION">Ideal Ceiling (Zero Friction A/B)</option>
-                    </select>
-
-                    <select id="neon-win-equity" class="neon-eq-select" aria-label="Starting capital" onchange="runNeonWinSimulationUI({ initialEquity: Number(this.value) })">
-                        <option value="200">$200 Base</option>
-                        <option value="1000" selected>$1,000 Base</option>
-                        <option value="5000">$5,000 Base</option>
-                        <option value="10000">$10,000 Base</option>
-                    </select>
-
-                    <select id="neon-win-candle-mode" class="neon-eq-select" aria-label="Candlestick decision mode" onchange="runNeonWinSimulationUI({ candlestickMode: this.value })">
-                        <option value="OFF" selected>Candles: Off (Baseline)</option>
-                        <option value="VETO_CONFIRM">Candles: Veto &amp; Maker Gate</option>
-                        <option value="DIRECT_TRIGGER">Candles: Top-25 Trigger</option>
-                    </select>
-
-                    <div class="neon-seg-group" role="group" aria-label="Simulation horizon">
-                        <button type="button" id="neon-win-horizon-30" class="neon-seg-btn" onclick="runNeonWinSimulationUI({ horizonDays: 30 })">30D</button>
-                        <button type="button" id="neon-win-horizon-90" class="neon-seg-btn active" onclick="runNeonWinSimulationUI({ horizonDays: 90 })">90D</button>
-                        <button type="button" id="neon-win-horizon-180" class="neon-seg-btn" onclick="runNeonWinSimulationUI({ horizonDays: 180 })">180D</button>
-                    </div>
-
-                    <button type="button" id="neon-win-compound-btn" class="btn-primary btn-sm" onclick="toggleNeonWinCompounding()">Compounding: ON</button>
-                    <button type="button" id="neon-win-run-btn" class="btn-secondary btn-sm" onclick="runNeonWinSimulationUI({ reroll: true })">Re-Roll Path</button>
-                    <button type="button" class="btn-primary btn-sm" onclick="syncWinSimToSwarmDeck()">Sync to Swarm Deck</button>
-                </div>
-            </div>
-
-            <div class="panel-body-collapsible">
-                <!-- Band 1: 5-Metric Win Simulation Verdict Strip -->
-                <div class="neon-dyn-health-strip">
-                    <div class="neon-eq-stat">
-                        <span class="neon-eq-stat-lbl">Simulation Verdict &amp; Net Profit</span>
-                        <span class="neon-eq-stat-val text-pos" id="neon-win-verdict">--</span>
-                    </div>
-                    <div class="neon-eq-stat">
-                        <span class="neon-eq-stat-lbl">Account Growth</span>
-                        <span class="neon-eq-stat-val text-cyan" id="neon-win-final-eq">--</span>
-                    </div>
-                    <div class="neon-eq-stat">
-                        <span class="neon-eq-stat-lbl">Monte Carlo Win Prob &amp; WR</span>
-                        <span class="neon-eq-stat-val text-pos" id="neon-win-prob">--</span>
-                    </div>
-                    <div class="neon-eq-stat">
-                        <span class="neon-eq-stat-lbl">Profit Factor / Expectancy</span>
-                        <span class="neon-eq-stat-val" id="neon-win-pf">--</span>
-                    </div>
-                    <div class="neon-eq-stat">
-                        <span class="neon-eq-stat-lbl">Max DD / Maker Savings</span>
-                        <span class="neon-eq-stat-val" id="neon-win-dd">--</span>
-                        <span class="neon-win-sub-meta" id="neon-win-fees">--</span>
-                    </div>
-                </div>
-
-                <!-- Band 2: NEON-5 Trend Hunter vs NEON-6 Maker Arbiter Split -->
-                <div class="neon-win-bots-grid">
-                    <div class="neon-win-bot-col">
-                        <div class="neon-win-bot-head">
-                            <div>
-                                <div class="neon-win-bot-title text-cyan">BOT-05 · NEON-5 Trend Hunter</div>
-                                <div class="neon-win-bot-sub" id="neon-win-b5-equity">$500.00 → --</div>
-                            </div>
-                            <div class="neon-win-bot-pnl text-pos" id="neon-win-b5-pnl">--</div>
-                        </div>
-                        <div class="neon-win-bot-metrics">
-                            <span id="neon-win-b5-wr">--</span>
-                            <span aria-hidden="true">·</span>
-                            <span id="neon-win-b5-pf">--</span>
-                            <span aria-hidden="true">·</span>
-                            <span id="neon-win-b5-dd">--</span>
-                        </div>
-                        <div class="neon-win-bot-foot" id="neon-win-b5-best">--</div>
-                    </div>
-
-                    <div class="neon-win-bot-col neon-win-bot-col-right">
-                        <div class="neon-win-bot-head">
-                            <div>
-                                <div class="neon-win-bot-title text-pos">BOT-06 · NEON-6 Maker Arbiter</div>
-                                <div class="neon-win-bot-sub" id="neon-win-b6-equity">$500.00 → --</div>
-                            </div>
-                            <div class="neon-win-bot-pnl text-pos" id="neon-win-b6-pnl">--</div>
-                        </div>
-                        <div class="neon-win-bot-metrics">
-                            <span id="neon-win-b6-wr">--</span>
-                            <span aria-hidden="true">·</span>
-                            <span id="neon-win-b6-pf">--</span>
-                            <span aria-hidden="true">·</span>
-                            <span id="neon-win-b6-dd">--</span>
-                        </div>
-                        <div class="neon-win-bot-foot" id="neon-win-b6-best">--</div>
-                    </div>
-                </div>
-
-                <!-- Band 3: D3.js Monte Carlo Fan Chart & Dual-Bot Comparison -->
-                <div class="neon-win-chart-section">
-                    <div class="neon-win-chart-toolbar">
-                        <div class="neon-win-chart-legend" id="neon-win-chart-legend"></div>
-                        <div class="neon-seg-group" role="group" aria-label="Win chart mode">
-                            <button type="button" id="neon-win-chart-fleet" class="neon-seg-btn active" onclick="setNeonWinChartMode('fleet')">Fleet + MC Fan ($)</button>
-                            <button type="button" id="neon-win-chart-bots" class="neon-seg-btn" onclick="setNeonWinChartMode('bots')">NEON-5 vs NEON-6 (%)</button>
-                        </div>
-                    </div>
-                    <div class="neon-win-chart-wrap">
-                        <div id="neon-win-chart-host" class="neon-win-chart-host"></div>
-                        <div id="neon-win-tooltip" class="neon-win-tooltip" style="display: none;"></div>
-                    </div>
-                    <div class="neon-win-mc-bar" id="neon-win-mc-summary">Computing 250-path Monte Carlo probability envelope...</div>
-                </div>
-
-                <!-- Band 3.5: Real-World Binance Futures Friction Audit Waterfall -->
-                <div class="neon-win-friction-strip">
-                    <div class="neon-win-friction-head">
-                        <span class="neon-dyn-col-title">Execution Reality &amp; Friction Audit Waterfall</span>
-                        <span class="neon-dyn-col-meta" id="neon-win-regime-mix">Markov Regimes: --</span>
-                    </div>
-                    <div class="neon-win-friction-grid">
-                        <div class="neon-win-fric-cell">
-                            <span class="neon-eq-stat-lbl">Gross Signal PnL</span>
-                            <span class="neon-win-fric-val" id="nwf-gross">--</span>
-                        </div>
-                        <div class="neon-win-fric-cell">
-                            <span class="neon-eq-stat-lbl">Exchange Fees (M/T)</span>
-                            <span class="neon-win-fric-val text-neg" id="nwf-fees">--</span>
-                        </div>
-                        <div class="neon-win-fric-cell">
-                            <span class="neon-eq-stat-lbl">SL &amp; Spread Slippage</span>
-                            <span class="neon-win-fric-val text-neg" id="nwf-slip">--</span>
-                        </div>
-                        <div class="neon-win-fric-cell">
-                            <span class="neon-eq-stat-lbl">8h Funding Carry</span>
-                            <span class="neon-win-fric-val text-neg" id="nwf-fund">--</span>
-                        </div>
-                        <div class="neon-win-fric-cell">
-                            <span class="neon-eq-stat-lbl">Missed Win Limits</span>
-                            <span class="neon-win-fric-val text-amber" id="nwf-missed">--</span>
-                        </div>
-                        <div class="neon-win-fric-cell">
-                            <span class="neon-eq-stat-lbl">Blended Cost / Guard</span>
-                            <span class="neon-win-fric-val" id="nwf-bps">--</span>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Band 4: Simulated Dual-Bot Execution Ledger -->
-                <div class="neon-win-ledger-wrap">
-                    <div class="neon-dyn-col-head" style="padding: 10px 18px 8px;">
-                        <span class="neon-dyn-col-title">Simulated Dual-Bot Execution Ledger (Latest 20 Trades)</span>
-                        <span class="neon-dyn-col-meta">Exact Decimal · Maker/Taker Split · Real SL Slippage &amp; 8h Funding</span>
-                    </div>
-                    <div class="table-scroll-wrap" data-pannable="x">
-                        <table class="quant-table">
-                            <thead>
-                                <tr>
-                                    <th>Day / Regime</th>
-                                    <th>Bot</th>
-                                    <th>Symbol</th>
-                                    <th>Side</th>
-                                    <th>Fill Rail</th>
-                                    <th>R-Mult</th>
-                                    <th>Friction ($)</th>
-                                    <th>Net PnL</th>
-                                    <th>Fleet Equity</th>
-                                </tr>
-                            </thead>
-                            <tbody id="neon-win-trades-tbody">
-                                <tr><td colspan="9" class="empty-cell">Running Near-Realistic NEON Simulation...</td></tr>
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- NEON Reality Gap Panel: Simulated Win/Loss vs. Observed Historical Live Binance Outcomes -->
+        <!-- NEON Real AWS Reality Gap Panel: Calibrated Model vs. Observed Live Binance Fills -->
         <div class="panel" id="neon-reality-gap-panel" data-drag-item="neon-reality-gap" data-collapsible="true">
             <div class="panel-header neon-eq-header">
                 <div class="panel-header-left">
                     <div class="panel-title-group">
-                        <span class="panel-title">Reality Gap Audit: Simulated NEON vs. Observed Live Binance</span>
-                        <span class="panel-subtitle" id="neon-rg-subtitle">Exact-Decimal variance in Win/Loss rate, Profit Factor, Fee Drag, and Execution Slippage against real Binance Futures ledger</span>
+                        <span class="panel-title">Reality Gap Audit: NEON v1.1 Model vs. Live AWS Binance Fills</span>
+                        <span class="panel-subtitle" id="neon-rg-subtitle">Exact-Decimal variance in Win Rate, Profit Factor, Expectancy, and Fee Drag against real AWS Binance Futures closes</span>
                     </div>
                 </div>
                 <div class="panel-header-actions neon-eq-controls">
-                    <div class="neon-seg-group" role="group" aria-label="Observed Binance live cohort">
-                        <button type="button" id="neon-rg-cohort-all" class="neon-seg-btn active" onclick="setNeonRealityGapCohort('ALL_LIVE')">All 293 Live Trades</button>
-                        <button type="button" id="neon-rg-cohort-gated" class="neon-seg-btn" onclick="setNeonRealityGapCohort('NEON_GATED_LIVE')">NEON-Gated Live</button>
-                    </div>
-                    <button type="button" class="btn-secondary btn-sm" onclick="runNeonWinSimulationUI()">Recalculate Gap</button>
+                    <button type="button" class="btn-secondary btn-sm" onclick="loadNeonRealityGap()">Refresh Reality Gap</button>
                 </div>
             </div>
 
@@ -3123,67 +2763,48 @@
                         <span class="neon-win-sub-meta" id="neon-rg-scenario-tag">--</span>
                     </div>
                     <div class="neon-eq-stat">
-                        <span class="neon-eq-stat-lbl">Win / Loss Rate Gap</span>
+                        <span class="neon-eq-stat-lbl">Win Rate Gap (Live − Model)</span>
                         <span class="neon-eq-stat-val" id="neon-rg-wr-gap">--</span>
-                        <span class="neon-win-sub-meta" id="neon-rg-wr-sub">Sim --% vs Live --%</span>
+                        <span class="neon-win-sub-meta" id="neon-rg-wr-sub">Model --% vs Live --%</span>
                     </div>
                     <div class="neon-eq-stat">
-                        <span class="neon-eq-stat-lbl">Profit Factor Variance</span>
+                        <span class="neon-eq-stat-lbl">Profit Factor Gap</span>
                         <span class="neon-eq-stat-val" id="neon-rg-pf-gap">--</span>
-                        <span class="neon-win-sub-meta" id="neon-rg-pf-sub">Sim --x vs Live --x</span>
+                        <span class="neon-win-sub-meta" id="neon-rg-pf-sub">Model --x vs Live --x</span>
                     </div>
                     <div class="neon-eq-stat">
-                        <span class="neon-eq-stat-lbl">Fee Drag Variance</span>
+                        <span class="neon-eq-stat-lbl">Fee Drag Gap</span>
                         <span class="neon-eq-stat-val" id="neon-rg-fee-gap">--</span>
-                        <span class="neon-win-sub-meta" id="neon-rg-fee-sub">Sim -- bps vs Live -- bps</span>
+                        <span class="neon-win-sub-meta" id="neon-rg-fee-sub">Model --% vs Live --%</span>
                     </div>
                     <div class="neon-eq-stat">
-                        <span class="neon-eq-stat-lbl">Slippage Variance</span>
-                        <span class="neon-eq-stat-val" id="neon-rg-slip-gap">--</span>
-                        <span class="neon-win-sub-meta" id="neon-rg-slip-sub">Sim -- bps vs Live -- bps</span>
+                        <span class="neon-eq-stat-lbl">Live Expectancy / Trade</span>
+                        <span class="neon-eq-stat-val" id="neon-rg-exp-gap">--</span>
+                        <span class="neon-win-sub-meta" id="neon-rg-exp-sub">Observed Net --</span>
                     </div>
                 </div>
 
-                <!-- Band 2: Visual Fee Drag & Slippage Variance Comparison Bars -->
-                <div class="neon-rg-bars-grid">
-                    <div class="neon-rg-bar-card">
-                        <div class="neon-rg-bar-head">
-                            <span class="neon-dyn-col-title">Fee Drag Variance (% of Gross Profit &amp; bps)</span>
-                            <span class="neon-dyn-col-meta" id="neon-rg-fee-delta-label">--</span>
-                        </div>
-                        <div class="neon-rg-bar-rows" id="neon-rg-fee-bars"></div>
-                    </div>
-
-                    <div class="neon-rg-bar-card neon-rg-bar-card-right">
-                        <div class="neon-rg-bar-head">
-                            <span class="neon-dyn-col-title">Slippage &amp; All-In Friction Variance (bps / Notional)</span>
-                            <span class="neon-dyn-col-meta" id="neon-rg-slip-delta-label">--</span>
-                        </div>
-                        <div class="neon-rg-bar-rows" id="neon-rg-slip-bars"></div>
-                    </div>
-                </div>
-
-                <!-- Band 3: Diagnostic Verdict Headline & Slippage Methodology -->
+                <!-- Band 2: Diagnostic Verdict Headline -->
                 <div class="neon-rg-verdict-bar">
-                    <div class="neon-rg-headline" id="neon-rg-headline">Computing Reality Gap against observed live Binance Futures ledger...</div>
+                    <div class="neon-rg-headline" id="neon-rg-headline">Loading real AWS live ledger variance...</div>
                     <div class="neon-rg-footnote" id="neon-rg-footnote">--</div>
                 </div>
 
-                <!-- Band 4: Full Exact-Decimal Variance Comparison Matrix -->
+                <!-- Band 3: Full Exact-Decimal Variance Comparison Matrix -->
                 <div class="table-scroll-wrap" data-pannable="x">
                     <table class="quant-table">
                         <thead>
                             <tr>
                                 <th>Execution Metric</th>
-                                <th>Simulated NEON</th>
-                                <th>Observed Live Binance</th>
-                                <th>Reality Gap (Sim − Live)</th>
+                                <th>NEON v1.1 Model</th>
+                                <th>Observed Live AWS</th>
+                                <th>Variance (Live − Model)</th>
                                 <th>Calibration Signal</th>
                                 <th>Forensic Evidence</th>
                             </tr>
                         </thead>
                         <tbody id="neon-rg-tbody">
-                            <tr><td colspan="6" class="empty-cell">Loading Reality Gap variance matrix...</td></tr>
+                            <tr><td colspan="6" class="empty-cell">Loading real AWS Reality Gap matrix...</td></tr>
                         </tbody>
                     </table>
                 </div>
@@ -3206,6 +2827,8 @@
                         <option value="SOLUSDT">SOLUSDT</option>
                         <option value="BNBUSDT">BNBUSDT</option>
                         <option value="LINKUSDT">LINKUSDT</option>
+                        <option value="NVDAUSDT">NVDAUSDT (TradFi)</option>
+                        <option value="TQQQUSDT">TQQQUSDT (TradFi)</option>
                     </select>
 
                     <div class="neon-seg-group" role="group" aria-label="Candlestick timeframe">
@@ -3214,26 +2837,20 @@
                         <button type="button" id="neon-cs-tf-4h" class="neon-seg-btn" onclick="setNeonCandlestickInterval('4h')">4h</button>
                     </div>
 
-                    <div class="neon-seg-group" role="group" aria-label="Candlestick decision role">
-                        <button type="button" id="neon-cs-mode-OFF" class="neon-seg-btn active" onclick="setNeonCandlestickMode('OFF')">Off</button>
-                        <button type="button" id="neon-cs-mode-VETO_CONFIRM" class="neon-seg-btn" onclick="setNeonCandlestickMode('VETO_CONFIRM')">Veto Gate</button>
-                        <button type="button" id="neon-cs-mode-DIRECT_TRIGGER" class="neon-seg-btn" onclick="setNeonCandlestickMode('DIRECT_TRIGGER')">Top-25 Trigger</button>
-                    </div>
-
                     <button type="button" id="neon-cs-scan-btn" class="btn-secondary btn-sm" onclick="loadNeonCandlesticks()">Scan Candles</button>
                 </div>
             </div>
 
             <div class="panel-body-collapsible">
-                <!-- Band 1: 5-Metric Candlestick Confluence KPI Strip -->
-                <div class="neon-dyn-health-strip">
+                <!-- Band 1: 4-Metric Live Candlestick Confluence KPI Strip -->
+                <div class="neon-dyn-health-strip" style="grid-template-columns: repeat(4, minmax(0, 1fr));">
                     <div class="neon-eq-stat">
                         <span class="neon-eq-stat-lbl">Composite Candle Bias (-100 to +100)</span>
                         <span class="neon-eq-stat-val" id="neon-cs-score">--</span>
                         <span class="neon-win-sub-meta" id="neon-cs-score-sub">--</span>
                     </div>
                     <div class="neon-eq-stat">
-                        <span class="neon-eq-stat-lbl">NEON Gate Recommendation</span>
+                        <span class="neon-eq-stat-lbl">Price-Action Context</span>
                         <span class="neon-eq-stat-val" id="neon-cs-gate">--</span>
                         <span class="neon-win-sub-meta" id="neon-cs-gate-sub">--</span>
                     </div>
@@ -3247,19 +2864,14 @@
                         <span class="neon-eq-stat-val" id="neon-cs-top-pat">--</span>
                         <span class="neon-win-sub-meta" id="neon-cs-top-pat-sub">--</span>
                     </div>
-                    <div class="neon-eq-stat">
-                        <span class="neon-eq-stat-lbl">Simulated Mode Edge vs. Off</span>
-                        <span class="neon-eq-stat-val text-pos" id="neon-cs-edge-delta">--</span>
-                        <span class="neon-win-sub-meta" id="neon-cs-edge-sub">--</span>
-                    </div>
                 </div>
 
                 <!-- Live Candlestick Price Action & Real Pattern Markers (TradingView Lightweight Charts) -->
                 <div class="neon-cs-chart-wrap" style="padding: 0 18px 12px;">
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
                         <div>
-                            <span class="neon-dyn-col-title" id="neon-cs-chart-title">Live Candlestick Action &amp; Dynamic Pattern Markers</span>
-                            <span class="neon-dyn-col-meta" id="neon-cs-chart-meta">EMA-9 (Cyan) · EMA-21 (Purple) · Active Bracket Overlays</span>
+                            <span class="neon-dyn-col-title" id="neon-cs-chart-title">Live Candlestick Action &amp; Active AWS Bracket Overlays</span>
+                            <span class="neon-dyn-col-meta" id="neon-cs-chart-meta">EMA-9 (Cyan) · EMA-21 (Purple) · Live Entry / Stop-Loss / Take-Profit Lines</span>
                         </div>
                         <div id="neon-cs-chart-legend" style="display: flex; gap: 12px; font-size: 11px; font-family: var(--font-mono);">
                             <span style="color: #38bdf8;">— EMA-9</span>
@@ -3270,22 +2882,11 @@
                     <div id="neon-cs-chart-container" style="height: 320px; width: 100%; border-radius: 8px; border: 1px solid rgba(255,255,255,0.08); background: #0b0f19;"></div>
                 </div>
 
-                <!-- Band 2: 3-Mode Empirical A/B Impact Matrix (Off vs Veto Gate vs Direct Trigger) -->
-                <div class="neon-cs-ab-wrap">
-                    <div class="neon-dyn-col-head" style="padding: 11px 18px 8px;">
-                        <span class="neon-dyn-col-title">Decision-Mode Empirical A/B Comparison (Identical Seed · Near-Realistic Binance Friction)</span>
-                        <span class="neon-dyn-col-meta">Click any mode to apply directly to Win Simulator &amp; Reality Gap Audit</span>
-                    </div>
-                    <div class="neon-cs-ab-grid" id="neon-cs-ab-grid">
-                        <div class="neon-ai-empty-state">Running 3-mode Candlestick A/B benchmark...</div>
-                    </div>
-                </div>
-
-                <!-- Band 3: Core Tier-1 5-Asset Candlestick Radar -->
+                <!-- Band 2: Core + TradFi Universe Candlestick Radar -->
                 <div class="neon-cs-fleet-wrap">
                     <div class="neon-dyn-col-head" style="padding: 10px 18px 8px;">
-                        <span class="neon-dyn-col-title">Core Tier-1 Universe Live Candle Bias</span>
-                        <span class="neon-dyn-col-meta">Select an asset to inspect all 25 empirical formations</span>
+                        <span class="neon-dyn-col-title">Core + TradFi Universe Live Candle Bias</span>
+                        <span class="neon-dyn-col-meta">Select any asset to inspect live chart &amp; all 25 empirical formations</span>
                     </div>
                     <div class="neon-cs-fleet-strip" id="neon-cs-fleet-strip"></div>
                 </div>
@@ -3338,11 +2939,14 @@
                 <div class="panel-header-actions neon-eq-controls">
                     <select id="neon-eq-scope" class="neon-eq-select" aria-label="Equity curve asset scope" onchange="setNeonEquityScope(this.value)">
                         <option value="CORE_BASKET">Core Tier-1 Basket (5 Assets)</option>
+                        <option value="CORE_PLUS_TRADFI">Core + TradFi Equity Basket (7 Assets)</option>
                         <option value="BTCUSDT">BTCUSDT</option>
                         <option value="ETHUSDT">ETHUSDT</option>
                         <option value="SOLUSDT">SOLUSDT</option>
                         <option value="BNBUSDT">BNBUSDT</option>
                         <option value="LINKUSDT">LINKUSDT</option>
+                        <option value="NVDAUSDT">NVDAUSDT (TradFi)</option>
+                        <option value="TQQQUSDT">TQQQUSDT (TradFi)</option>
                     </select>
 
                     <div class="neon-seg-group" role="group" aria-label="Market regime mode">
@@ -3468,34 +3072,54 @@
                         <div class="sub-metrics-grid-4" style="grid-template-columns: repeat(3, minmax(0, 1fr));">
                             <div class="field-group">
                                 <label class="field-label" for="neon-cfg-risk">Risk / Trade (%)</label>
-                                <input type="number" step="0.25" min="0.25" max="3.0" id="neon-cfg-risk" class="field-input" value="1.5">
+                                <input type="number" step="0.1" min="0.25" max="3.0" id="neon-cfg-risk" class="field-input" value="2.2">
                             </div>
                             <div class="field-group">
                                 <label class="field-label" for="neon-cfg-adx">Min ADX(14)</label>
-                                <input type="number" step="1" min="10" max="40" id="neon-cfg-adx" class="field-input" value="18">
+                                <input type="number" step="1" min="10" max="40" id="neon-cfg-adx" class="field-input" value="16">
                             </div>
                             <div class="field-group">
-                                <label class="field-label" for="neon-cfg-tp-r">TP Multiple (R)</label>
-                                <input type="number" step="0.1" min="1.2" max="4.0" id="neon-cfg-tp-r" class="field-input" value="2.0">
+                                <label class="field-label" for="neon-cfg-sl-atr">SL ATR Mult</label>
+                                <input type="number" step="0.1" min="0.8" max="3.0" id="neon-cfg-sl-atr" class="field-input" value="1.6">
                             </div>
                         </div>
-                        <div class="sub-metrics-grid-4" style="grid-template-columns: repeat(2, minmax(0, 1fr));">
+                        <div class="sub-metrics-grid-4" style="grid-template-columns: repeat(4, minmax(0, 1fr));">
                             <div class="field-group">
-                                <label class="field-label" for="neon-cfg-cooldown">Post-SL Cooldown (min)</label>
+                                <label class="field-label" for="neon-cfg-tp-r">TP Multiple (R)</label>
+                                <input type="number" step="0.1" min="1.2" max="4.0" id="neon-cfg-tp-r" class="field-input" value="2.2">
+                            </div>
+                            <div class="field-group">
+                                <label class="field-label" for="neon-cfg-cooldown">SL Cooldown (m)</label>
                                 <input type="number" step="5" min="0" max="180" id="neon-cfg-cooldown" class="field-input" value="45">
                             </div>
                             <div class="field-group">
-                                <label class="field-label" for="neon-cfg-max-pos">Max Concurrent Slots</label>
-                                <input type="number" step="1" min="1" max="5" id="neon-cfg-max-pos" class="field-input" value="3">
+                                <label class="field-label" for="neon-cfg-max-pos">Max Slots</label>
+                                <input type="number" step="1" min="1" max="12" id="neon-cfg-max-pos" class="field-input" value="8">
+                            </div>
+                            <div class="field-group">
+                                <label class="field-label" for="neon-cfg-hc-lev">HC Max Lev (x)</label>
+                                <input type="number" step="0.5" min="1" max="12" id="neon-cfg-hc-lev" class="field-input" value="9.0">
                             </div>
                         </div>
                         <label class="toggle-row">
-                            <input type="checkbox" id="neon-cfg-session-gate" checked>
-                            <span>Enforce UTC Prime Session Alpha Gate (03–04, 08–12, 16–21 UTC)</span>
+                            <input type="checkbox" id="neon-cfg-session-gate">
+                            <span>Enforce UTC Prime Session Alpha Gate (Unchecked = 24/7 Continuous Crypto)</span>
                         </label>
                         <label class="toggle-row">
-                            <input type="checkbox" id="neon-cfg-quarantine-allow">
-                            <span>Unlock Quarantined High-Noise Memes (DOGE, PEPE, ADA, SUI)</span>
+                            <input type="checkbox" id="neon-cfg-us-open" checked>
+                            <span>DST-Aware US Cash Open Blackout (09:00–10:15 America/New_York)</span>
+                        </label>
+                        <label class="toggle-row">
+                            <input type="checkbox" id="neon-cfg-tradfi-guard" checked>
+                            <span>TradFi DST Session Watch (No Asia 00–07 UTC · No Open Sweep · No Earnings/Holidays)</span>
+                        </label>
+                        <label class="toggle-row">
+                            <input type="checkbox" id="neon-cfg-tradfi-eod" checked>
+                            <span>TradFi Friday 15:50 ET &amp; Half-Day 12:50 ET Auto-Flatten (Zero Weekend Carry)</span>
+                        </label>
+                        <label class="toggle-row">
+                            <input type="checkbox" id="neon-cfg-quarantine-allow" checked>
+                            <span>Unlock Expanded Universe (Dynamic Viable Leaderboard + Quarantined Memes)</span>
                         </label>
                     </div>
                 </div>
@@ -3539,12 +3163,14 @@
                     </div>
                 </div>
                 <div class="panel-header-actions">
-                    <select id="neon-bt-symbol" class="field-select" style="width: 130px;">
+                    <select id="neon-bt-symbol" class="field-select" style="width: 150px;">
                         <option value="BTCUSDT" selected>BTCUSDT</option>
                         <option value="ETHUSDT">ETHUSDT</option>
                         <option value="SOLUSDT">SOLUSDT</option>
                         <option value="BNBUSDT">BNBUSDT</option>
                         <option value="LINKUSDT">LINKUSDT</option>
+                        <option value="NVDAUSDT">NVDAUSDT (TradFi)</option>
+                        <option value="TQQQUSDT">TQQQUSDT (TradFi)</option>
                     </select>
                     <select id="neon-bt-mode" class="field-select" style="width: 175px;">
                         <option value="REAL" selected>Real Market Candles</option>
@@ -3735,11 +3361,13 @@
                     <span class="badge-regime regime-chop" id="hvn-state-badge">SCANNING</span>
                 </div>
                 <div class="control-metric-group">
-                    <span class="control-metric-label">SYMBOL</span>
+                    <span class="control-metric-label">FOCUS CHART SYMBOL</span>
                     <select id="hvn-cfg-symbol" class="neon-eq-select" onchange="saveHvnParameters()">
-                        <option value="ETHUSDT">ETHUSDT (Proven #1)</option>
-                        <option value="XAGUSDT">XAGUSDT (Silver Commodity)</option>
-                        <option value="SOLUSDT">SOLUSDT</option>
+                        <option value="ETHUSDT">ETHUSDT (Crypto #1)</option>
+                        <option value="XRPUSDT">XRPUSDT (Crypto #2)</option>
+                        <option value="SOLUSDT">SOLUSDT (Crypto #3)</option>
+                        <option value="LINKUSDT">LINKUSDT (Crypto #4)</option>
+                        <option value="XAGUSDT">XAGUSDT (Metals #1)</option>
                         <option value="BNBUSDT">BNBUSDT</option>
                         <option value="BTCUSDT">BTCUSDT</option>
                     </select>
@@ -3754,33 +3382,31 @@
                 <div class="control-metric-group">
                     <span class="control-metric-label">PRESET</span>
                     <select id="hvn-cfg-preset" class="neon-eq-select" onchange="applyHvnPreset(this.value)">
-                        <option value="SMC_ASYMMETRIC_REBEL">SMC Asymmetric Rebel (33d Macro + HVN)</option>
-                        <option value="SWING_MAKER">Swing Maker (Trend + 4/7bps)</option>
-                        <option value="HIGH_WINRATE">High Win-Rate (60%+ Target)</option>
-                        <option value="CONSERVATIVE">Conservative (High Confluence)</option>
-                        <option value="BALANCED">Balanced (Reference Default)</option>
-                        <option value="AGGRESSIVE">Aggressive (Scalp)</option>
+                        <option value="TRI_LENS_SMC_V3">Tri-Lens SMC v3.0 (Macro · Micro · Nano)</option>
+                        <option value="SMC_ASYMMETRIC_REBEL">SMC Asymmetric Rebel v2.0 (Single-Asset)</option>
+                        <option value="SWING_MAKER">Legacy Swing Maker (Research)</option>
+                        <option value="BALANCED">Legacy Micro 15s (Research Only)</option>
                     </select>
                 </div>
             </div>
             <div class="control-bar-actions">
-                <button type="button" class="btn-contra-round" id="hvn-contra-btn" onclick="toggleHvnContraMode()" title="HVN CONTRA MODE (Engine Only): Same 3-gate guardrails, stop distance &amp; R:R — flips trade bet SHORT &lt;-&gt; LONG">
+                <button type="button" class="btn-contra-round" id="hvn-contra-btn" onclick="toggleHvnContraMode()" title="HVN CONTRA MODE (Engine Only): Same guardrails, stop distance &amp; R:R — flips trade bet SHORT &lt;-&gt; LONG">
                     <span class="contra-round-dot"></span>
                     <span id="hvn-contra-btn-text">CONTRA: OFF</span>
                 </button>
-                <button type="button" class="btn-secondary btn-sm" onclick="runHvnValidation()">Run 70/15/15 Validation</button>
+                <button type="button" class="btn-secondary btn-sm" onclick="runHvnValidation()">Run 1h Walk-Forward</button>
                 <button type="button" class="btn-secondary btn-sm" id="hvn-toggle-btn" onclick="toggleHvnAbsorption()">Disable Engine</button>
                 <button type="button" class="btn-danger btn-sm" onclick="flattenHvnAbsorption()">Emergency Flatten</button>
             </div>
         </div>
 
-        <!-- PC-First Live WS Paper Trading & Near-Reality Telemetry Panel -->
+        <!-- PC-First Live WS Paper Trading & Tri-Lens Telemetry Panel -->
         <div class="panel panel-accent-cyan" data-drag-item="hvn-paper-panel" data-collapsible="true">
             <div class="panel-header">
                 <div class="panel-header-left">
                     <div class="panel-title-group">
-                        <span class="panel-title">PC Live-Stream Paper Trading (Zero Real Capital)</span>
-                        <span class="panel-subtitle" id="hvn-paper-stream-meta">Binance Public WS (@aggTrade + @depth20@100ms) · Latency &amp; L2 Book-Walk Friction Active</span>
+                        <span class="panel-title">PC Live-Stream Paper Trading (Zero Real Capital · Tri-Lens v3.0)</span>
+                        <span class="panel-subtitle" id="hvn-paper-stream-meta">Binance Public WS (@trade + @depth20@100ms + Basket @miniTicker) · Cluster-Safe Max 1 Crypto + 1 Metals</span>
                     </div>
                 </div>
                 <div class="panel-header-actions" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
@@ -3795,11 +3421,12 @@
                         <option value="TAKER">VIP0 Taker (10bps RT)</option>
                         <option value="MAKER_ENTRY">Maker Entry (7bps RT)</option>
                     </select>
-                    <label style="font-size:11px; color:var(--text-secondary); display:inline-flex; align-items:center; gap:4px;" title="Save real @aggTrade + @depth20 stream to data/hvn_capture_<SYMBOL>.jsonl for offline near-reality replay">
-                        <input type="checkbox" id="hvn-paper-record" checked> Record Capture
+                    <label style="font-size:11px; color:var(--text-secondary); display:inline-flex; align-items:center; gap:4px;" title="Optional raw JSONL tick recording (off by default to keep disk lean)">
+                        <input type="checkbox" id="hvn-paper-record"> Record Capture
                     </label>
                     <button type="button" class="btn-primary btn-sm" id="hvn-paper-start-btn" onclick="startHvnPaperStream()">Start Live WS Paper</button>
                     <button type="button" class="btn-secondary btn-sm" id="hvn-paper-stop-btn" onclick="stopHvnPaperStream()">Stop Stream</button>
+                    <button type="button" class="btn-secondary btn-sm" id="hvn-paper-reset-btn" onclick="resetHvnPaperSession()" title="Archive legacy ledger and reset paper balance to clean $1000.00">Reset Ledger</button>
                 </div>
             </div>
             <div class="panel-body-collapsible">
@@ -3821,27 +3448,28 @@
                         <span class="sub-metric-val text-cyan" id="hvn-paper-perf">0.0% · 0.00x (0 trades)</span>
                     </div>
                     <div class="sub-metric-box">
-                        <span class="sub-metric-label">Active Paper Position</span>
-                        <span class="sub-metric-val" id="hvn-paper-pos">FLAT</span>
+                        <span class="sub-metric-label">Active Basket Positions (Max 1 Crypto + 1 Metals)</span>
+                        <span class="sub-metric-val" id="hvn-paper-pos">FLAT (0/2 slots)</span>
                     </div>
                 </div>
 
-                <!-- SMC Asymmetric Rebel 33d Macro Regime & 72h Value Area Strip -->
-                <div id="hvn-smc-strip" style="margin-top:10px; padding:10px 12px; border:1px solid rgba(56,189,248,0.22); border-radius:8px; background:rgba(15,23,42,0.45);">
-                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+                <!-- TRI-LENS COMMAND STRIP: MACROSCOPE -> MICROSCOPE -> NANOSCOPE -->
+                <div id="hvn-smc-strip" style="margin-top:10px; padding:12px 14px; border:1px solid rgba(56,189,248,0.28); border-radius:8px; background:rgba(15,23,42,0.52);">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
                         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                            <span style="font-size:11px; font-weight:700; letter-spacing:0.06em; color:var(--text-secondary);">SMC ASYMMETRIC REBEL · 33D MACRO &amp; 72H HVN VALUE AREA</span>
+                            <span style="font-size:11px; font-weight:700; letter-spacing:0.06em; color:var(--text-secondary);">TRI-LENS PIPELINE · MACROSCOPE → MICROSCOPE → NANOSCOPE</span>
                             <span class="badge-regime regime-chop" id="hvn-smc-regime-badge">WARMING_UP</span>
+                            <span class="badge-regime regime-bull" id="hvn-api-backoff-badge" style="font-size:10px;">API: OK</span>
                         </div>
                         <span style="font-size:11.5px; color:var(--text-secondary);" id="hvn-smc-cb-status">Circuit Breakers: ARMED (-2.5% Daily / -6.0% Max DD)</span>
                     </div>
                     <div class="hvn-param-grid">
                         <div class="sub-metric-box">
-                            <span class="sub-metric-label">33d Macro EMA(800)</span>
+                            <span class="sub-metric-label">LENS 1 · MACROSCOPE (33d EMA800)</span>
                             <span class="sub-metric-val text-cyan" id="hvn-smc-ema800">--</span>
                         </div>
                         <div class="sub-metric-box">
-                            <span class="sub-metric-label">72h POC / VAH / VAL</span>
+                            <span class="sub-metric-label">LENS 2 · MICROSCOPE (72h HVN VA)</span>
                             <span class="sub-metric-val" id="hvn-smc-va">--</span>
                         </div>
                         <div class="sub-metric-box">
@@ -3852,6 +3480,37 @@
                             <span class="sub-metric-label">1h ATR(14) / Bars</span>
                             <span class="sub-metric-val" id="hvn-smc-atr">--</span>
                         </div>
+                        <div class="sub-metric-box">
+                            <span class="sub-metric-label">LENS 3 · NANOSCOPE (L2 Shadow BBO)</span>
+                            <span class="sub-metric-val text-amber" id="hvn-nano-status">STANDBY (SHADOW BBO)</span>
+                        </div>
+                    </div>
+                    <div id="hvn-smc-trigger-dist" style="margin-top:8px; padding:7px 10px; border-radius:6px; background:rgba(30,41,59,0.55); font-size:11.5px; color:#cbd5e1;">
+                        Next Trigger Proximity: Warming up 1h bars...
+                    </div>
+
+                    <!-- Cluster-Safe Multi-Asset Basket Radar -->
+                    <div class="table-scroll-wrap" data-pannable="x" style="margin-top:10px;">
+                        <table class="quant-table">
+                            <thead>
+                                <tr>
+                                    <th>Symbol</th>
+                                    <th>Cluster</th>
+                                    <th>Live Price</th>
+                                    <th>Macro Regime</th>
+                                    <th>72h VAL / POC / VAH</th>
+                                    <th>ADX / RSI</th>
+                                    <th>Next Trigger Proximity</th>
+                                    <th>Slot Status</th>
+                                </tr>
+                            </thead>
+                            <tbody id="hvn-basket-radar-tbody">
+                                <tr><td colspan="8" style="text-align:center; color:var(--text-secondary);">Initializing 5-asset cluster-safe basket radar...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <div id="hvn-shadow-watchlist" style="margin-top:6px; font-size:11px; color:var(--text-secondary);">
+                        Cluster Guard: Max 1 CRYPTO + Max 1 METALS open (2 total) · Shadow Watchlist (not traded): NVDAUSDT, METAUSDT
                     </div>
                 </div>
 
@@ -3896,9 +3555,9 @@
                             <thead>
                                 <tr>
                                     <th>Closed UTC</th>
-                                    <th>Side</th>
+                                    <th>Symbol · Side</th>
+                                    <th>Setup · Nano Tag</th>
                                     <th>Entry → Exit</th>
-                                    <th>Qty</th>
                                     <th>Gross</th>
                                     <th>Fees + Slip</th>
                                     <th>Net PnL</th>
@@ -4069,12 +3728,12 @@
     <div id="status-container"></div>
 
     <script src="/static/js/terminal.js"></script>
+    <script src="/static/js/kronos_bot_dash.js"></script>
     <script src="/static/scalper.js"></script>
     <script src="/static/js/swarm_deck.js"></script>
     <script src="/static/js/yearly_matrix.js"></script>
     <script src="/static/js/tiger_radar.js"></script>
     <script src="/static/js/neon_equity_d3.js"></script>
-    <script src="/static/js/neon_win_sim.js"></script>
     <script src="/static/js/neon_candlesticks.js"></script>
     <script src="/static/js/neon_strategy.js"></script>
     <script src="/static/js/hvn_absorption.js"></script>

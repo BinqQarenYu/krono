@@ -386,7 +386,7 @@ def sample_from_logits(logits, temperature=1.0, top_k=None, top_p=None, sample_l
     return x
 
 
-def auto_regressive_inference(tokenizer, model, x, x_stamp, y_stamp, max_context, pred_len, clip=5, T=1.0, top_k=0, top_p=0.99, sample_count=5, verbose=False):
+def auto_regressive_inference(tokenizer, model, x, x_stamp, y_stamp, max_context, pred_len, clip=5, T=1.0, top_k=0, top_p=0.99, sample_count=5, verbose=False, return_samples=False):
     with torch.no_grad():
         x = torch.clip(x, -clip, clip)
 
@@ -464,6 +464,8 @@ def auto_regressive_inference(tokenizer, model, x, x_stamp, y_stamp, max_context
         z = tokenizer.decode(input_tokens, half=True)
         z = z.reshape(-1, sample_count, z.size(1), z.size(2))
         preds = z.cpu().numpy()
+        if return_samples:
+            return preds
         preds = np.mean(preds, axis=1)
 
         return preds
@@ -502,17 +504,21 @@ class KronosPredictor:
         
         self.device = device
 
-        self.tokenizer = self.tokenizer.to(self.device)
-        self.model = self.model.to(self.device)
+        self.tokenizer = self.tokenizer.to(self.device).eval()
+        self.model = self.model.to(self.device).eval()
 
-    def generate(self, x, x_stamp, y_stamp, pred_len, T, top_k, top_p, sample_count, verbose):
+    def generate(self, x, x_stamp, y_stamp, pred_len, T, top_k, top_p, sample_count, verbose, return_samples=False):
 
         x_tensor = torch.from_numpy(np.array(x).astype(np.float32)).to(self.device)
         x_stamp_tensor = torch.from_numpy(np.array(x_stamp).astype(np.float32)).to(self.device)
         y_stamp_tensor = torch.from_numpy(np.array(y_stamp).astype(np.float32)).to(self.device)
 
-        preds = auto_regressive_inference(self.tokenizer, self.model, x_tensor, x_stamp_tensor, y_stamp_tensor, self.max_context, pred_len,
-                                          self.clip, T, top_k, top_p, sample_count, verbose)
+        preds = auto_regressive_inference(
+            self.tokenizer, self.model, x_tensor, x_stamp_tensor, y_stamp_tensor, self.max_context, pred_len,
+            self.clip, T, top_k, top_p, sample_count, verbose, return_samples=return_samples
+        )
+        if return_samples:
+            return preds[:, :, -pred_len:, :]
         preds = preds[:, -pred_len:, :]
         return preds
 
@@ -659,4 +665,106 @@ class KronosPredictor:
             pred_dfs.append(pred_df)
 
         return pred_dfs
+
+    def predict_samples(self, df, x_timestamp, y_timestamp, pred_len, T=1.0, top_k=0, top_p=0.9, sample_count=32, verbose=False):
+        """
+        Return all raw un-averaged stochastic trajectories of shape (sample_count, pred_len, 6)
+        in un-normalized OHLCV+Amount units. Enforces strict tail-slicing to self.max_context.
+        """
+        batch_out = self.predict_batch_samples(
+            [df], [x_timestamp], [y_timestamp],
+            pred_len=pred_len, T=T, top_k=top_k, top_p=top_p,
+            sample_count=sample_count, verbose=verbose,
+        )
+        return batch_out[0]
+
+    def predict_batch_samples(self, df_list, x_timestamp_list, y_timestamp_list, pred_len, T=1.0, top_k=0, top_p=0.9, sample_count=32, verbose=False):
+        """
+        Parallel multi-asset multi-path rollout returning raw un-averaged trajectories.
+
+        Returns:
+            List[np.ndarray]: One array per series with shape (sample_count, pred_len, 6)
+            matching columns ['open', 'high', 'low', 'close', 'volume', 'amount'].
+        """
+        if not isinstance(df_list, (list, tuple)) or not isinstance(x_timestamp_list, (list, tuple)) or not isinstance(y_timestamp_list, (list, tuple)):
+            raise ValueError("df_list, x_timestamp_list, y_timestamp_list must be list or tuple types.")
+        if not (len(df_list) == len(x_timestamp_list) == len(y_timestamp_list)):
+            raise ValueError("df_list, x_timestamp_list, y_timestamp_list must have consistent lengths.")
+        if sample_count < 1:
+            raise ValueError("sample_count must be >= 1.")
+
+        num_series = len(df_list)
+        x_list, x_stamp_list, y_stamp_list = [], [], []
+        means, stds, seq_lens, y_lens = [], [], [], []
+
+        for i in range(num_series):
+            df = df_list[i]
+            if not isinstance(df, pd.DataFrame):
+                raise ValueError(f"Input at index {i} is not a pandas DataFrame.")
+            if not all(col in df.columns for col in self.price_cols):
+                raise ValueError(f"DataFrame at index {i} is missing price columns {self.price_cols}.")
+
+            # Strict tail-slicing contract (AGENTS.md Invariant #2)
+            df = df.iloc[-self.max_context:].copy()
+            x_timestamp = x_timestamp_list[i].iloc[-self.max_context:] if hasattr(x_timestamp_list[i], "iloc") else x_timestamp_list[i][-self.max_context:]
+            y_timestamp = y_timestamp_list[i]
+            if isinstance(x_timestamp, pd.DatetimeIndex):
+                x_timestamp = pd.Series(x_timestamp)
+            if isinstance(y_timestamp, pd.DatetimeIndex):
+                y_timestamp = pd.Series(y_timestamp)
+
+            if self.vol_col not in df.columns:
+                df[self.vol_col] = 0.0
+                df[self.amt_vol] = 0.0
+            if self.amt_vol not in df.columns and self.vol_col in df.columns:
+                df[self.amt_vol] = df[self.vol_col] * df[self.price_cols].mean(axis=1)
+
+            if df[self.price_cols + [self.vol_col, self.amt_vol]].isnull().values.any():
+                raise ValueError(f"DataFrame at index {i} contains NaN values in price or volume columns.")
+
+            x_time_df = calc_time_stamps(x_timestamp)
+            y_time_df = calc_time_stamps(y_timestamp)
+
+            x = df[self.price_cols + [self.vol_col, self.amt_vol]].values.astype(np.float32)
+            x_stamp = x_time_df.values.astype(np.float32)
+            y_stamp = y_time_df.values.astype(np.float32)
+
+            if x.shape[0] != x_stamp.shape[0]:
+                raise ValueError(f"Inconsistent lengths at index {i}: x has {x.shape[0]} vs x_stamp has {x_stamp.shape[0]}.")
+            if y_stamp.shape[0] != pred_len:
+                raise ValueError(f"y_timestamp length at index {i} should equal pred_len={pred_len}, got {y_stamp.shape[0]}.")
+
+            x_mean, x_std = np.mean(x, axis=0), np.std(x, axis=0)
+            x_norm = (x - x_mean) / (x_std + 1e-5)
+            x_norm = np.clip(x_norm, -self.clip, self.clip)
+
+            x_list.append(x_norm)
+            x_stamp_list.append(x_stamp)
+            y_stamp_list.append(y_stamp)
+            means.append(x_mean)
+            stds.append(x_std)
+            seq_lens.append(x_norm.shape[0])
+            y_lens.append(y_stamp.shape[0])
+
+        if len(set(seq_lens)) != 1:
+            raise ValueError(f"Parallel prediction requires consistent historical lengths, got: {seq_lens}")
+        if len(set(y_lens)) != 1:
+            raise ValueError(f"Parallel prediction requires consistent prediction lengths, got: {y_lens}")
+
+        x_batch = np.stack(x_list, axis=0).astype(np.float32)
+        x_stamp_batch = np.stack(x_stamp_list, axis=0).astype(np.float32)
+        y_stamp_batch = np.stack(y_stamp_list, axis=0).astype(np.float32)
+
+        raw_preds = self.generate(
+            x_batch, x_stamp_batch, y_stamp_batch,
+            pred_len, T, top_k, top_p, sample_count, verbose,
+            return_samples=True,
+        )
+        # raw_preds: (B, sample_count, pred_len, 6)
+        out = []
+        for i in range(num_series):
+            # Un-normalize broadcasting (sample_count, pred_len, 6)
+            unnorm = raw_preds[i] * (stds[i] + 1e-5) + means[i]
+            out.append(unnorm.astype(np.float64))
+        return out
 
