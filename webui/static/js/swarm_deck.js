@@ -645,6 +645,19 @@
         { x: w * 0.72, y: h * 0.69 }
       ];
     }
+    if (count >= 8) {
+      // Balanced 4x2 Constellation for 8 Bots (48 agent workers)
+      return [
+        { x: w * 0.14, y: h * 0.29 },
+        { x: w * 0.38, y: h * 0.29 },
+        { x: w * 0.62, y: h * 0.29 },
+        { x: w * 0.86, y: h * 0.29 },
+        { x: w * 0.14, y: h * 0.70 },
+        { x: w * 0.38, y: h * 0.70 },
+        { x: w * 0.62, y: h * 0.70 },
+        { x: w * 0.86, y: h * 0.70 }
+      ];
+    }
     if (count === 7) {
       // Balanced 4 + 3 Constellation for 7 Bots (42 agent workers)
       return [
@@ -2123,13 +2136,33 @@
     }
   }
 
+  async function syncPureKronosSwarmBot() {
+    try {
+      const res = await fetch('/api/kronos-bot/state', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      const bot8 = bots.find(b => b.id === 'BOT-08');
+      if (!bot8) return;
+      const status = data.status || 'IDLE';
+      const openPos = Array.isArray(data.open_positions) && data.open_positions.length > 0 ? data.open_positions[0] : null;
+      bot8.paused = (status === 'PAUSED' || status === 'HALTED');
+      bot8.pair = openPos ? `${openPos.symbol.replace('USDT', '')}/USDT` : 'BTC/USDT';
+      bot8.statusLabel = status;
+      if (data.account && typeof data.account.realized_pnl !== 'undefined') {
+        const pnl = parseFloat(data.account.realized_pnl) || 0;
+        bot8.pnl = `${pnl >= 0 ? '+' : ''}$${pnl.toFixed(2)}`;
+      }
+      if (typeof renderRoster === 'function') renderRoster();
+    } catch (_) { /* silent */ }
+  }
+
   // --- 18. BOOTSTRAP ENTRY POINT ---
   function init() {
     canvas = document.getElementById('neuralCanvas');
     if (!canvas) return;
     ctx = canvas.getContext('2d');
 
-    initBots(7);
+    initBots(8);
     resizeCanvas();
     window.addEventListener('resize', resizeCanvas);
 
@@ -2138,7 +2171,7 @@
 
     const schemaEl = document.getElementById('schemaContent');
     if (schemaEl) {
-      schemaEl.textContent = `// 1. 7-Bot Frontend Bridge API (window.BotSwarmBridge)
+      schemaEl.textContent = `// 1. 8-Bot Frontend Bridge API (window.BotSwarmBridge)
 window.BotSwarmBridge.setTopology({
   bots: [
     { id: "BOT-01", name: "LIGHTNING", role: "Scalp Velocity", accent: "#f5c869", pair: "SOL/USDT" },
@@ -2147,13 +2180,14 @@ window.BotSwarmBridge.setTopology({
     { id: "BOT-04", name: "STORM", role: "Trend Momentum", accent: "#34d399", pair: "BNB/USDT" },
     { id: "BOT-05", name: "NEON-5", role: "Trend Hunter", strategyKey: "neon-trend", accent: "#22d3ee", pair: "BTC/USDT" },
     { id: "BOT-06", name: "NEON-6", role: "Maker Arbiter", strategyKey: "neon-maker", accent: "#2dd4bf", pair: "LINK/USDT" },
-    { id: "BOT-07", name: "HVN-ABS", role: "Order Flow Reversion", strategyKey: "hvn-absorption", accent: "#10b981", pair: "BTC/USDT" }
+    { id: "BOT-07", name: "HVN-ABS", role: "Order Flow Reversion", strategyKey: "hvn-absorption", accent: "#10b981", pair: "BTC/USDT" },
+    { id: "BOT-08", name: "KRONOS-AI", role: "Pure Foundation Forecast", strategyKey: "pure-kronos-ai", accent: "#00f0ff", pair: "BTC/USDT" }
   ]
 });
 
 // 2. Fleet & Interactive Controls
-window.BotSwarmBridge.setFleetSize(7);        // 7 | 6 | 4 | 3
-window.BotSwarmBridge.focusBot("BOT-07");     // Smooth camera focus + open Inspector
+window.BotSwarmBridge.setFleetSize(8);        // 8 | 7 | 6 | 4 | 3
+window.BotSwarmBridge.focusBot("BOT-08");     // Smooth camera focus + open Inspector
 window.BotSwarmBridge.setBotPaused("BOT-06", true);
 window.BotSwarmBridge.syncNeonTelemetry();    // Pull live 6-gate telemetry from /api/neon/overview
 window.BotSwarmBridge.syncHvnTelemetry();     // Pull live 3-gate telemetry from /api/hvn-absorption/status
@@ -2162,14 +2196,16 @@ window.BotSwarmBridge.syncHvnTelemetry();     // Pull live 3-gate telemetry from
 // { "type": "BEACON_UPSERT" | "WORKER_SIGNAL" | "TRADE_FILL" | "TOPOLOGY", "payload": { ... } }`;
     }
 
-    // Hydrate BOT-05, BOT-06 & BOT-07 with live telemetry and refresh every 15s while visible
+    // Hydrate BOT-05, BOT-06, BOT-07 & BOT-08 with live telemetry and refresh every 15s while visible
     syncNeonTelemetry();
     syncHvnTelemetry();
+    syncPureKronosSwarmBot();
     if (neonSyncTimer) clearInterval(neonSyncTimer);
     neonSyncTimer = setInterval(() => {
       if (document.visibilityState === 'visible') {
         syncNeonTelemetry();
         syncHvnTelemetry();
+        syncPureKronosSwarmBot();
       }
     }, 15000);
 

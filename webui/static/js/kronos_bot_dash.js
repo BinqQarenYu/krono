@@ -32,6 +32,18 @@
         rafPending: false,
         resizeObserver: null,
         layoutMeta: null,
+        yZoom: 1.0,
+        yPanFrac: 0.0,
+        xZoom: 1.0,
+        xPanSlots: 0.0,
+        dragMode: null,
+        dragStartX: 0,
+        dragStartY: 0,
+        dragStartZoom: 1.0,
+        dragStartPan: 0.0,
+        dragStartXZoom: 1.0,
+        dragStartXPan: 0.0,
+        staticRafPending: false,
     };
 
     function $(id) {
@@ -696,7 +708,8 @@
         const chartH = Math.max(100, h - padT - padB);
         const horizonCount = Math.max(cone.length, actuals.length, 12);
         const totalSlots = candles.length + horizonCount + 2;
-        const stepX = chartW / totalSlots;
+        const xZoom = Math.max(0.35, Math.min(8.0, kbState.xZoom || 1.0));
+        const stepX = (chartW / totalSlots) * xZoom;
 
         // Compute strict price bounds across real candles, real cone, actuals, and bracket
         let minP = Infinity, maxP = -Infinity;
@@ -713,14 +726,18 @@
                 if (n > 0) { if (n < minP) minP = n; if (n > maxP) maxP = n; }
             });
         }
-        const span = Math.max(maxP - minP, minP * 0.004);
-        minP -= span * 0.08;
-        maxP += span * 0.08;
+        const baseSpan = Math.max(maxP - minP, minP * 0.004) * 1.16;
+        const baseMid = (maxP + minP) * 0.5;
+        const yZoom = Math.max(0.15, Math.min(12.0, kbState.yZoom || 1.0));
+        const zoomedSpan = baseSpan / yZoom;
+        const panOffset = (kbState.yPanFrac || 0) * zoomedSpan;
+        minP = baseMid - zoomedSpan * 0.5 + panOffset;
+        maxP = baseMid + zoomedSpan * 0.5 + panOffset;
 
         const yOf = (price) => padT + ((maxP - price) / (maxP - minP)) * chartH;
-        const xOf = (idx) => padL + (idx + 0.5) * stepX;
+        const xOf = (idx) => (padL + chartW) - (totalSlots - (idx + 0.5) - (kbState.xPanSlots || 0)) * stepX;
 
-        kbState.layoutMeta = { padL, padR, padT, padB, chartW, chartH, minP, maxP, stepX, candles, cone, w, h };
+        kbState.layoutMeta = { padL, padR, padT, padB, chartW, chartH, minP, maxP, stepX, totalSlots, candles, cone, w, h };
 
         // Grid + right price axis
         ctx.strokeStyle = 'rgba(30, 41, 59, 0.7)';
@@ -737,6 +754,12 @@
             ctx.stroke();
             ctx.fillText(fmtNum(p, 2), padL + chartW + 6, y + 3);
         }
+
+        // Clip chart content strictly to plot region so zoomed/panned bars never bleed over axes
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(padL, padT, chartW, chartH);
+        ctx.clip();
 
         // Divider between historical closed bars and forecast horizon
         const splitX = xOf(candles.length - 0.5);
@@ -861,6 +884,55 @@
             drawLevel(ev.entry_price, '#cbd5e1', 'ENTRY');
             drawLevel(ev.stop_loss, '#fb7185', 'SL');
         }
+        ctx.restore();
+
+        // Bottom Time Axis (TradingView-style adaptive candle timestamps)
+        const barSec = candles.length >= 2 && candles[candles.length - 1].time && candles[candles.length - 2].time
+            ? Math.max(60, candles[candles.length - 1].time - candles[candles.length - 2].time)
+            : 3600;
+        const lastCandleTime = candles[candles.length - 1].time || Math.floor(Date.now() / 1000);
+        const timeOfIdx = (idx) => {
+            if (idx >= 0 && idx < candles.length && candles[idx].time) return candles[idx].time;
+            return lastCandleTime + (idx - (candles.length - 1)) * barSec;
+        };
+        const fmtAxisTime = (epochSec, includeDate) => {
+            const d = new Date(epochSec * 1000);
+            const mm = String(d.getMonth() + 1).padStart(2, '0');
+            const dd = String(d.getDate()).padStart(2, '0');
+            const hh = String(d.getHours()).padStart(2, '0');
+            const mi = String(d.getMinutes()).padStart(2, '0');
+            return includeDate ? `${mm}-${dd} ${hh}:${mi}` : `${hh}:${mi}`;
+        };
+
+        ctx.save();
+        ctx.strokeStyle = 'rgba(51, 65, 85, 0.75)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(padL, padT + chartH);
+        ctx.lineTo(padL + chartW, padT + chartH);
+        ctx.stroke();
+
+        ctx.font = '10px JetBrains Mono, monospace';
+        ctx.fillStyle = '#64748b';
+        ctx.textAlign = 'center';
+        const minTickPx = 78;
+        const tickStride = Math.max(1, Math.ceil(minTickPx / Math.max(1, stepX)));
+        let prevDay = -1;
+        for (let idx = 0; idx < totalSlots; idx += tickStride) {
+            const x = xOf(idx);
+            if (x < padL + 24 || x > padL + chartW - 24) continue;
+            const tSec = timeOfIdx(idx);
+            const dayNum = new Date(tSec * 1000).getDate();
+            const showDate = (prevDay === -1 || dayNum !== prevDay);
+            prevDay = dayNum;
+            ctx.beginPath();
+            ctx.moveTo(x, padT + chartH);
+            ctx.lineTo(x, padT + chartH + 4);
+            ctx.stroke();
+            ctx.fillStyle = idx >= candles.length ? '#38bdf8' : '#64748b';
+            ctx.fillText(fmtAxisTime(tSec, showDate), x, padT + chartH + 16);
+        }
+        ctx.restore();
     }
 
     function renderCrosshairLayer() {
@@ -898,7 +970,32 @@
         ctx.fillRect(padL + chartW + 2, pos.y - 9, 68, 18);
         ctx.fillStyle = '#f8fafc';
         ctx.font = '10.5px JetBrains Mono, monospace';
+        ctx.textAlign = 'left';
         ctx.fillText(fmtNum(price, 2), padL + chartW + 6, pos.y + 3);
+
+        // Bottom time pill for hovered candle slot
+        const { stepX, totalSlots, candles } = meta;
+        if (candles && candles.length && stepX > 0) {
+            const slotFloat = totalSlots - ((padL + chartW - pos.x) / stepX) + (kbState.xPanSlots || 0) - 0.5;
+            const slotIdx = Math.round(slotFloat);
+            const barSec = candles.length >= 2 && candles[candles.length - 1].time && candles[candles.length - 2].time
+                ? Math.max(60, candles[candles.length - 1].time - candles[candles.length - 2].time)
+                : 3600;
+            const lastT = candles[candles.length - 1].time || Math.floor(Date.now() / 1000);
+            const tSec = (slotIdx >= 0 && slotIdx < candles.length && candles[slotIdx].time)
+                ? candles[slotIdx].time
+                : lastT + (slotIdx - (candles.length - 1)) * barSec;
+            const d = new Date(tSec * 1000);
+            const label = `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+            const pillW = 82;
+            const pillX = Math.max(padL, Math.min(padL + chartW - pillW, pos.x - pillW * 0.5));
+            ctx.fillStyle = '#1e293b';
+            ctx.fillRect(pillX, padT + chartH + 2, pillW, 18);
+            ctx.fillStyle = '#f8fafc';
+            ctx.font = '10px JetBrains Mono, monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText(label, pillX + pillW * 0.5, padT + chartH + 14);
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -1006,13 +1103,117 @@
         if (eventsBound) return;
         eventsBound = true;
 
+        const scheduleStaticRender = () => {
+            if (!kbState.staticRafPending) {
+                kbState.staticRafPending = true;
+                requestAnimationFrame(() => {
+                    kbState.staticRafPending = false;
+                    renderStaticChartLayer();
+                    renderCrosshairLayer();
+                });
+            }
+        };
+
         const host = $('kb-canvas-host');
         const cross = $('kb-canvas-crosshair');
         if (cross) {
+            cross.addEventListener('mousedown', (e) => {
+                if (!kbState.visible || !kbState.layoutMeta || e.button !== 0) return;
+                const rect = cross.getBoundingClientRect();
+                const mx = e.clientX - rect.left;
+                const my = e.clientY - rect.top;
+                const { padL, padT, chartW, chartH } = kbState.layoutMeta;
+                kbState.dragStartX = e.clientX;
+                kbState.dragStartY = e.clientY;
+                kbState.dragStartZoom = kbState.yZoom || 1.0;
+                kbState.dragStartPan = kbState.yPanFrac || 0.0;
+                kbState.dragStartXZoom = kbState.xZoom || 1.0;
+                kbState.dragStartXPan = kbState.xPanSlots || 0.0;
+                if (mx >= padL + chartW) {
+                    kbState.dragMode = 'yzoom';
+                    cross.style.cursor = 'ns-resize';
+                } else if (my >= padT + chartH) {
+                    kbState.dragMode = 'xzoom';
+                    cross.style.cursor = 'ew-resize';
+                } else {
+                    kbState.dragMode = 'pan';
+                    cross.style.cursor = 'grabbing';
+                }
+                e.preventDefault();
+            });
+
+            window.addEventListener('mousemove', (e) => {
+                if (!kbState.dragMode || !kbState.layoutMeta) return;
+                const dx = e.clientX - kbState.dragStartX;
+                const dy = e.clientY - kbState.dragStartY;
+                if (kbState.dragMode === 'yzoom') {
+                    // Drag UP zooms in vertically, drag DOWN zooms out
+                    const factor = Math.exp(-dy * 0.008);
+                    kbState.yZoom = Math.max(0.15, Math.min(12.0, kbState.dragStartZoom * factor));
+                    scheduleStaticRender();
+                } else if (kbState.dragMode === 'xzoom') {
+                    // Drag RIGHT zooms in horizontally (wider candles), drag LEFT zooms out
+                    const factor = Math.exp(dx * 0.006);
+                    kbState.xZoom = Math.max(0.35, Math.min(8.0, kbState.dragStartXZoom * factor));
+                    scheduleStaticRender();
+                } else if (kbState.dragMode === 'pan') {
+                    // TradingView style: drag left/right + up/down pans both axes smoothly
+                    const chartH = Math.max(100, kbState.layoutMeta.chartH);
+                    const stepX = Math.max(1, kbState.layoutMeta.stepX);
+                    kbState.xPanSlots = kbState.dragStartXPan + (dx / stepX);
+                    kbState.yPanFrac = kbState.dragStartPan + (dy / chartH);
+                    scheduleStaticRender();
+                }
+            });
+
+            window.addEventListener('mouseup', () => {
+                if (!kbState.dragMode) return;
+                kbState.dragMode = null;
+                cross.style.cursor = 'crosshair';
+            });
+
+            cross.addEventListener('wheel', (e) => {
+                if (!kbState.visible || !kbState.layoutMeta) return;
+                const rect = cross.getBoundingClientRect();
+                const mx = e.clientX - rect.left;
+                const { padL, chartW } = kbState.layoutMeta;
+                e.preventDefault();
+                const factor = Math.exp(-e.deltaY * 0.0015);
+                if (mx >= padL + chartW || e.shiftKey) {
+                    // Vertical zoom on right price axis or Shift+Wheel
+                    kbState.yZoom = Math.max(0.15, Math.min(12.0, (kbState.yZoom || 1.0) * factor));
+                } else {
+                    // Horizontal zoom anywhere on main chart or bottom axis (TradingView style)
+                    kbState.xZoom = Math.max(0.35, Math.min(8.0, (kbState.xZoom || 1.0) * factor));
+                }
+                scheduleStaticRender();
+            }, { passive: false });
+
+            cross.addEventListener('dblclick', () => {
+                if (!kbState.visible) return;
+                kbState.xZoom = 1.0;
+                kbState.xPanSlots = 0.0;
+                kbState.yZoom = 1.0;
+                kbState.yPanFrac = 0.0;
+                scheduleStaticRender();
+            });
+
             cross.addEventListener('mousemove', (e) => {
                 if (!kbState.visible) return;
                 const rect = cross.getBoundingClientRect();
-                kbState.lastCrosshair = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+                const mx = e.clientX - rect.left;
+                const my = e.clientY - rect.top;
+                if (!kbState.dragMode && kbState.layoutMeta) {
+                    const { padL, padT, chartW, chartH } = kbState.layoutMeta;
+                    if (mx >= padL + chartW) {
+                        cross.style.cursor = 'ns-resize';
+                    } else if (my >= padT + chartH) {
+                        cross.style.cursor = 'ew-resize';
+                    } else {
+                        cross.style.cursor = 'crosshair';
+                    }
+                }
+                kbState.lastCrosshair = { x: mx, y: my };
                 if (!kbState.rafPending) {
                     kbState.rafPending = true;
                     requestAnimationFrame(renderCrosshairLayer);
