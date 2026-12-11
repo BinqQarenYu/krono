@@ -1,0 +1,18 @@
+[Unit]
+Description=Kronos One Model For Life (MTF FVG Chain) 24/7 Bot
+After=network.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/Kronos
+Environment=PYTHONUNBUFFERED=1
+Environment=KRONOS_INSTANCE_TAG=AWS
+ExecStart=/home/ubuntu/kronos-env/bin/python scripts/one_model_worker_daemon.py --live --preset VIDEO_DEFAULT --poll-sec 60
+Restart=always
+RestartSec=5
+StandardOutput=append:/home/ubuntu/Kronos/logs/one_model_headless.log
+StandardError=append:/home/ubuntu/Kronos/logs/one_model_headless.log
+
+[Install]
+WantedBy=multi-user.target

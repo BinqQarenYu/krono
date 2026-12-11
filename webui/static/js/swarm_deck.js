@@ -105,13 +105,46 @@
     {
       id: 'BOT-08',
       name: 'KRONOS-AI',
-      role: 'Pure Neural Cone',
+      role: 'Pure Neural 1H',
       strategyKey: 'kronos-ai',
       accent: '#38bdf8',
       pair: 'BTC/USDT',
       pnlText: '$200.00',
       pnlPositive: true,
-      winRateText: 'PAPER'
+      winRateText: '1H PAPER'
+    },
+    {
+      id: 'BOT-09',
+      name: 'KRONOS-15M',
+      role: 'Fast Neural 15M',
+      strategyKey: 'kronos-15m',
+      accent: '#06b6d4',
+      pair: 'BTC/USDT',
+      pnlText: '$200.00',
+      pnlPositive: true,
+      winRateText: '15M PAPER'
+    },
+    {
+      id: 'BOT-10',
+      name: 'KRONOS-5M',
+      role: 'Pulse Neural 5M',
+      strategyKey: 'kronos-5m',
+      accent: '#a855f7',
+      pair: 'BTC/USDT',
+      pnlText: '$200.00',
+      pnlPositive: true,
+      winRateText: '5M PAPER'
+    },
+    {
+      id: 'BOT-11',
+      name: 'ONE-MODEL',
+      role: 'MTF FVG Chain',
+      strategyKey: 'one-model-fvg',
+      accent: '#f59e0b',
+      pair: 'BTC/USDT',
+      pnlText: '0% READY',
+      pnlPositive: true,
+      winRateText: '2.0R MTF'
     }
   ];
 
@@ -643,6 +676,37 @@
         { x: w * 0.72, y: h * 0.31 },
         { x: w * 0.28, y: h * 0.69 },
         { x: w * 0.72, y: h * 0.69 }
+      ];
+    }
+    if (count >= 11) {
+      // Balanced 6 + 5 Constellation for 11 Bots (66 agent workers)
+      return [
+        { x: w * 0.09, y: h * 0.28 },
+        { x: w * 0.254, y: h * 0.28 },
+        { x: w * 0.418, y: h * 0.28 },
+        { x: w * 0.582, y: h * 0.28 },
+        { x: w * 0.746, y: h * 0.28 },
+        { x: w * 0.91, y: h * 0.28 },
+        { x: w * 0.14, y: h * 0.71 },
+        { x: w * 0.32, y: h * 0.71 },
+        { x: w * 0.50, y: h * 0.71 },
+        { x: w * 0.68, y: h * 0.71 },
+        { x: w * 0.86, y: h * 0.71 }
+      ];
+    }
+    if (count >= 10) {
+      // Balanced 5x2 Constellation for 10 Bots (60 agent workers)
+      return [
+        { x: w * 0.11, y: h * 0.29 },
+        { x: w * 0.305, y: h * 0.29 },
+        { x: w * 0.50, y: h * 0.29 },
+        { x: w * 0.695, y: h * 0.29 },
+        { x: w * 0.89, y: h * 0.29 },
+        { x: w * 0.11, y: h * 0.70 },
+        { x: w * 0.305, y: h * 0.70 },
+        { x: w * 0.50, y: h * 0.70 },
+        { x: w * 0.695, y: h * 0.70 },
+        { x: w * 0.89, y: h * 0.70 }
       ];
     }
     if (count >= 8) {
@@ -2139,21 +2203,44 @@
   async function syncPureKronosSwarmBot() {
     try {
       const res = await fetch('/api/kronos-bot/state', { cache: 'no-store' });
-      if (!res.ok) return;
-      const data = await res.json();
-      const bot8 = bots.find(b => b.id === 'BOT-08');
-      if (!bot8) return;
-      const status = data.status || 'IDLE';
-      const openPos = Array.isArray(data.open_positions) && data.open_positions.length > 0 ? data.open_positions[0] : null;
-      bot8.paused = (status === 'PAUSED' || status === 'HALTED');
-      bot8.pair = openPos ? `${openPos.symbol.replace('USDT', '')}/USDT` : 'BTC/USDT';
-      bot8.statusLabel = status;
-      if (data.account && typeof data.account.realized_pnl !== 'undefined') {
-        const pnl = parseFloat(data.account.realized_pnl) || 0;
-        bot8.pnl = `${pnl >= 0 ? '+' : ''}$${pnl.toFixed(2)}`;
+      if (res.ok) {
+        const payload = await res.json();
+        const st = payload.state || payload;
+        const bot8 = bots.find(b => b.id === 'BOT-08');
+        if (bot8 && st) {
+          const active = Array.isArray(st.active_positions) ? st.active_positions : [];
+          const eq = parseFloat(st.account && st.account.equity_usd ? st.account.equity_usd : '200') || 200;
+          const initEq = parseFloat(st.account && st.account.initial_equity_usd ? st.account.initial_equity_usd : '200') || 200;
+          const pnl = eq - initEq;
+          bot8.paused = false;
+          bot8.pair = active.length ? `${String(active[0].symbol).replace('USDT', '')}/USDT` : 'BTC/USDT';
+          bot8.pnlText = `${pnl >= 0 ? '+' : ''}$${pnl.toFixed(2)}`;
+          bot8.pnlPositive = pnl >= 0;
+          bot8.winRateText = active.length ? `1H · ${active.length} OPEN` : '1H SCAN';
+        }
       }
-      if (typeof renderRoster === 'function') renderRoster();
     } catch (_) { /* silent */ }
+
+    try {
+      const resC = await fetch('/api/kronos-bot/challengers', { cache: 'no-store' });
+      if (resC.ok) {
+        const dataC = await resC.json();
+        (dataC.challengers || []).forEach((c) => {
+          const b = bots.find(x => x.id === c.bot_id);
+          if (!b) return;
+          const pnl = parseFloat(c.net_pnl_usd || '0') || 0;
+          b.paused = !c.online;
+          b.pair = `${String(c.active_symbol || 'BTCUSDT').replace('USDT', '')}/USDT`;
+          b.pnlText = `${pnl >= 0 ? '+' : ''}$${pnl.toFixed(2)}`;
+          b.pnlPositive = pnl >= 0;
+          b.winRateText = c.open_positions > 0
+            ? `${c.timeframe.toUpperCase()} · ${c.open_positions} OPEN`
+            : `${c.timeframe.toUpperCase()} · ${c.closed_trades}T`;
+        });
+      }
+    } catch (_) { /* silent */ }
+
+    if (typeof renderFleetRoster === 'function') renderFleetRoster();
   }
 
   // --- 18. BOOTSTRAP ENTRY POINT ---
@@ -2162,7 +2249,7 @@
     if (!canvas) return;
     ctx = canvas.getContext('2d');
 
-    initBots(8);
+    initBots(10);
     resizeCanvas();
     window.addEventListener('resize', resizeCanvas);
 

@@ -82,6 +82,25 @@ try:
 except Exception as _kronos_bot_err:
     logger.warning(f"Pure Kronos-AI Bot Blueprint init notice: {_kronos_bot_err}")
 
+# Unified Trade Ledger & Hybrid APHA (Ollama + Gemini) Blueprint
+try:
+    from webui.apha_ledger_blueprint import create_apha_ledger_blueprint
+    app.register_blueprint(create_apha_ledger_blueprint())
+except Exception as _apha_ledger_err:
+    logger.warning(f"APHA Unified Ledger Blueprint init notice: {_apha_ledger_err}")
+
+# 24/7 Always-On Paper Trading Fleet Manager (embedded inside Kronos app)
+paper_fleet_manager = None
+try:
+    from runtime.paper_fleet import PaperFleetManager
+    from webui.fleet_blueprint import create_fleet_blueprint
+    paper_fleet_manager = PaperFleetManager()
+    app.register_blueprint(create_fleet_blueprint(paper_fleet_manager))
+    if os.getenv("KRONOS_DISABLE_FLEET", "0") != "1":
+        paper_fleet_manager.start()
+except Exception as _fleet_err:
+    logger.warning(f"Paper Fleet Manager init notice: {_fleet_err}")
+
 # Global variables to store models
 tokenizer = None
 model = None

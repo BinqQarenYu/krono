@@ -96,6 +96,7 @@ const DEFAULT_BOT_CATALOG_ENTRIES: BotCatalogEntry[] = [
   { canonicalId: 'ALPHA_BRAIN', label: 'BOT-06 ALPHA', slot: 'BOT-06', aliases: ['ALPHA_BRAIN', 'ALPHA'], icon: '🧠', color: '#34d399', bg: 'rgba(52, 211, 153, 0.16)', border: 'rgba(52, 211, 153, 0.48)' },
   { canonicalId: 'HVN_ABSORPTION', label: 'BOT-07 HVN-ABS', slot: 'BOT-07', aliases: ['HVN_ABSORPTION', 'HVN'], icon: '🧱', color: '#fb923c', bg: 'rgba(251, 146, 60, 0.16)', border: 'rgba(251, 146, 60, 0.48)' },
   { canonicalId: 'KRONOS_AI', label: 'BOT-08 KRONOS-AI', slot: 'BOT-08', aliases: ['KRONOS_AI', 'PURE_KRONOS', 'KRONOS'], icon: '🔮', color: '#22d3ee', bg: 'rgba(34, 211, 238, 0.16)', border: 'rgba(34, 211, 238, 0.50)' },
+  { canonicalId: 'ONE_MODEL', label: 'BOT-11 ONE-MODEL', slot: 'BOT-11', aliases: ['ONE_MODEL', 'ONE_MODEL_MTF_FVG', 'MTF_FVG'], icon: '📐', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.16)', border: 'rgba(245, 158, 11, 0.48)' },
 ];
 
 const BOT_CATALOG_PATH = path.join(DATA_DIR, 'bot_catalog.json');

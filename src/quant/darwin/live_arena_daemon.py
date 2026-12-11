@@ -103,6 +103,7 @@ class DarwinLiveArenaDaemon:
         config: Optional[DarwinMasterConfig] = None,
         state_path: Optional[str] = None,
         enforcement_mode: str = "ADVISORY",  # "ADVISORY" or "ENFORCE"
+        restore_persisted_mode: bool = False,
     ):
         self.cfg = config or load_darwin_config()
         # Allow live WS frames without strict 1-by-1 depth updateId gaps
@@ -113,10 +114,26 @@ class DarwinLiveArenaDaemon:
         )
         self.state_path = state_path or os.path.join(root_data, "darwin_arena_state.json")
         self.enforcement_mode: str = enforcement_mode.upper() if enforcement_mode else "ADVISORY"
+        if restore_persisted_mode and os.path.exists(self.state_path):
+            try:
+                with open(self.state_path, "r", encoding="utf-8") as f:
+                    saved = json.load(f)
+                saved_mode = str(saved.get("enforcement_mode", "")).upper()
+                if saved_mode in ("ADVISORY", "ENFORCE"):
+                    self.enforcement_mode = saved_mode
+            except Exception:
+                pass
 
         self._lock = threading.Lock()
         self._stop_event = threading.Event()
+        self._manual_stop: bool = False
         self._thread: Optional[threading.Thread] = None
+        self._watchdog_thread: Optional[threading.Thread] = None
+        self._last_frame_mono: float = 0.0
+        self.alpha_attached: bool = False
+
+    def set_alpha_attached(self, attached: bool) -> None:
+        self.alpha_attached = bool(attached)
 
         self._price_history: Dict[str, Deque[Tuple[int, Decimal]]] = {}
         self._first_price: Dict[str, Decimal] = {}
@@ -695,13 +712,46 @@ class DarwinLiveArenaDaemon:
             logger.debug("Darwin snapshot write notice: %s", exc)
 
     def start(self) -> None:
-        if self._thread is not None and self._thread.is_alive():
-            return
-        self._thread = threading.Thread(target=self._ws_thread_main, name="DarwinLiveWS", daemon=True)
-        self._thread.start()
+        self._manual_stop = False
+        self._stop_event.clear()
+        if self._thread is None or not self._thread.is_alive():
+            self._last_frame_mono = time.monotonic()
+            self._thread = threading.Thread(target=self._ws_thread_main, name="DarwinLiveWS", daemon=True)
+            self._thread.start()
+        if self._watchdog_thread is None or not self._watchdog_thread.is_alive():
+            self._watchdog_thread = threading.Thread(target=self._watchdog_loop, name="DarwinWatchdog", daemon=True)
+            self._watchdog_thread.start()
 
     def stop(self) -> None:
+        self._manual_stop = True
         self._stop_event.set()
+
+    def _watchdog_loop(self) -> None:
+        """Self-refreshing watchdog: keeps Darwin Arena online 24/7 unless manually stopped."""
+        while not self._manual_stop:
+            time.sleep(15.0)
+            if self._manual_stop:
+                break
+            try:
+                thread_dead = self._thread is None or not self._thread.is_alive()
+                stale_sec = time.monotonic() - (self._last_frame_mono or 0.0)
+                if thread_dead:
+                    logger.warning("[DarwinWatchdog] WS thread died unexpectedly — auto-restarting...")
+                    self._stop_event.clear()
+                    self._last_frame_mono = time.monotonic()
+                    self._thread = threading.Thread(target=self._ws_thread_main, name="DarwinLiveWS", daemon=True)
+                    self._thread.start()
+                elif not self.ws_connected and stale_sec > 45.0:
+                    logger.warning("[DarwinWatchdog] WS offline for %.0fs — forcing clean reconnect...", stale_sec)
+                    self._stop_event.set()
+                    time.sleep(1.0)
+                    if not self._manual_stop:
+                        self._stop_event.clear()
+                        self._last_frame_mono = time.monotonic()
+                        self._thread = threading.Thread(target=self._ws_thread_main, name="DarwinLiveWS", daemon=True)
+                        self._thread.start()
+            except Exception as exc:
+                logger.debug("[DarwinWatchdog] notice: %s", exc)
 
     def _ws_thread_main(self) -> None:
         loop = asyncio.new_event_loop()
@@ -729,6 +779,7 @@ class DarwinLiveArenaDaemon:
                     last_flush = time.time()
                     while not self._stop_event.is_set():
                         raw = await asyncio.wait_for(ws.recv(), timeout=15.0)
+                        self._last_frame_mono = time.monotonic()
                         data = json.loads(raw)
                         if isinstance(data, dict) and data.get("s"):
                             pending_books[str(data["s"]).upper()] = data

@@ -13,8 +13,19 @@ import datetime
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-# Core Universe and Quarantined Roster per NEON Specification
-NEON_CORE_UNIVERSE = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "LINKUSDT"]
+# Core Universe and Quarantined Roster per NEON Specification (Live Bleeders Purged Dec 10)
+NEON_CORE_UNIVERSE = ["BTCUSDT", "ETHUSDT", "LINKUSDT", "LTCUSDT", "1000SHIBUSDT"]
+NEON_TRADFI_UNIVERSE = ["NVDAUSDT"]
+NEON_BLEED_BLOCKLIST = {
+    "VETUSDT",       # 0W/4L (-$3.91) stale leaderboard micro-alt
+    "SOLUSDT",       # PF 0.65 (-$2.72 all-time / -$3.28 post-Dec 6)
+    "TQQQUSDT",      # 0W/2L (-$1.67) pre-market DOA
+    "LDOUSDT",       # 0W/2L (-$1.61) stale leaderboard alt
+    "NVDLUSDT",      # 0W/1L (-$1.31) 2x ETF bypassed TradFi guard
+    "BNBUSDT",       # PF 0.88 (-$0.71 all-time / -$2.08 post-Dec 6)
+    "BANKUSDT",      # 0W/1L (-$0.58) thin micro-alt
+    "1000FLOKIUSDT", # PF 0.73 (-$0.27) thin meme
+}
 NEON_QUARANTINED_SYMBOLS = ["DOGEUSDT", "1000PEPEUSDT", "ADAUSDT", "SUIUSDT", "XRPUSDT"]
 
 # Prime Institutional UTC Liquidity Windows (13 high-alpha hours/day):
@@ -524,7 +535,7 @@ def evaluate_neon_universe(
 
         cand_side = "LONG" if trend_up else ("SHORT" if trend_dn else "FLAT")
 
-        g1 = sym in core_set or bool(cfg.get("allow_quarantined_symbols"))
+        g1 = (sym not in NEON_BLEED_BLOCKLIST) and (sym in core_set or sym in NEON_TRADFI_UNIVERSE or bool(cfg.get("allow_quarantined_symbols")))
         g2 = session_open if cfg.get("session_gate_enabled") else True
         g3 = (cand_side == "LONG" and macro_regime != "BEAR_DISTRIBUTION") or (cand_side == "SHORT" and macro_regime != "BULL_EXPANSION")
         g4 = adx_val >= float(cfg.get("min_adx_14", 18)) and ext_atr <= float(cfg.get("max_atr_extension", 2.2))

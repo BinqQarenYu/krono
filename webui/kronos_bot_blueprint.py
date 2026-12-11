@@ -156,4 +156,46 @@ def create_kronos_bot_blueprint(
         except Exception as err:
             return jsonify({"success": False, "error": f"Malformed packet: {err}"}), 400
 
+    @bp.route("/api/kronos-bot/challengers", methods=["GET"])
+    def api_kronos_bot_challengers():
+        """Read-only live paper telemetry for BOT-09 (15m) & BOT-10 (5m) challengers."""
+        import json
+        root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        specs = [
+            ("BOT-09", "KRONOS-15M", "15m", os.path.join(root_dir, "data", "kronos_ai_bot_15m", "bot_state.json")),
+            ("BOT-10", "KRONOS-5M", "5m", os.path.join(root_dir, "data", "kronos_ai_bot_5m", "bot_state.json")),
+        ]
+        items = []
+        for bot_id, name, tf, path in specs:
+            info = {
+                "bot_id": bot_id,
+                "name": name,
+                "timeframe": tf,
+                "online": False,
+                "equity_usd": "200.00",
+                "net_pnl_usd": "0.00",
+                "open_positions": 0,
+                "active_symbol": "BTCUSDT",
+                "closed_trades": 0,
+            }
+            if os.path.exists(path):
+                try:
+                    with open(path, "r", encoding="utf-8") as f:
+                        st = json.load(f)
+                    eq = float(st.get("equity_usd", "200.00"))
+                    init_eq = float(st.get("initial_equity_usd", "200.00"))
+                    active = st.get("active_positions") or []
+                    closed = st.get("closed_trades") or []
+                    info["online"] = True
+                    info["equity_usd"] = f"{eq:.2f}"
+                    info["net_pnl_usd"] = f"{(eq - init_eq):.2f}"
+                    info["open_positions"] = len(active)
+                    if active and isinstance(active[0], dict) and active[0].get("symbol"):
+                        info["active_symbol"] = str(active[0]["symbol"])
+                    info["closed_trades"] = len(closed)
+                except Exception:
+                    pass
+            items.append(info)
+        return jsonify({"success": True, "challengers": items})
+
     return bp

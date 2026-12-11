@@ -110,8 +110,10 @@ class PureKronosBotRunner:
         feed: Optional[IsolatedBinanceFuturesFeed] = None,
         data_dir: Optional[str] = None,
         experience_recorder: Optional[Any] = None,
+        bot_source: str = "PURE_KRONOS_AI",
     ):
         self.cfg = config or KronosBotConfig()
+        self.bot_source = str(bot_source or "PURE_KRONOS_AI")
         self.data_dir = data_dir or BOT_DATA_DIR
         self.experience_recorder = experience_recorder
         os.makedirs(self.data_dir, exist_ok=True)
@@ -406,9 +408,14 @@ class PureKronosBotRunner:
         if changed:
             self._save_state()
 
+    def _interval_seconds(self) -> int:
+        iv = str(getattr(self.cfg, "timeframe", "1h") or "1h").strip().lower()
+        return {"1m": 60, "3m": 180, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400}.get(iv, 3600)
+
     def _hourly_loop(self) -> None:
-        last_hour_key = ""
+        last_bar_bucket = -1
         last_mark_poll = 0.0
+        interval_sec = self._interval_seconds()
         while not self._stop_event.is_set():
             try:
                 now_ts = time.time()
@@ -417,14 +424,14 @@ class PureKronosBotRunner:
                     last_mark_poll = now_ts
                     self._poll_live_marks_for_active_positions()
 
-                now = time.gmtime(now_ts)
-                hour_key = f"{now.tm_year}-{now.tm_yday}-{now.tm_hour}"
-                # Run shortly after UTC hour close (seconds 12..50) when auto_trade is active
-                if self.auto_trade and hour_key != last_hour_key and now.tm_min == 0 and now.tm_sec >= 12:
-                    last_hour_key = hour_key
+                bar_bucket = int(now_ts) // interval_sec
+                sec_into_bar = int(now_ts) % interval_sec
+                # Run shortly after UTC candle close (12s+) when auto_trade is active
+                if self.auto_trade and bar_bucket != last_bar_bucket and sec_into_bar >= 12:
+                    last_bar_bucket = bar_bucket
                     self.run_cycle_now(allow_auto_entry=True)
             except Exception as err:
-                logger.warning("Hourly Pure Kronos loop notice: %s", err)
+                logger.warning("Pure Kronos loop (%s) notice: %s", self.bot_source, err)
             self._stop_event.wait(3.0)
 
     # ------------------------------------------------------------------
@@ -496,7 +503,7 @@ class PureKronosBotRunner:
                 leverage=self.cfg.max_leverage,
                 horizon_hours=self.cfg.horizon_bars,
                 opened_at_ms=now_ms,
-                expires_at_ms=now_ms + self.cfg.horizon_bars * 3600 * 1000,
+                expires_at_ms=now_ms + self.cfg.horizon_bars * self._interval_seconds() * 1000,
                 p_dir=str(ev.p_dir),
                 p_tp_predicted=str(ev.first_passage.p_tp if ev.first_passage else ZERO),
                 ev_net_predicted_pct=str(ev.first_passage.ev_net_pct if ev.first_passage else ZERO),
@@ -514,7 +521,7 @@ class PureKronosBotRunner:
                         entry_price=ev.entry_price,
                         stop_loss=ev.stop_loss,
                         take_profit=ev.take_profit,
-                        bot_source="PURE_KRONOS_AI",
+                        bot_source=self.bot_source,
                         extra_features={
                             "p_dir": str(ev.p_dir),
                             "p_tp_predicted": pos.p_tp_predicted,
@@ -589,6 +596,7 @@ class PureKronosBotRunner:
                 equity_after_usd=str(self.equity_usd),
             )
             self.closed_trades.append(closed)
+            self._emit_to_unified_ledger(closed)
             if self.experience_recorder is not None:
                 try:
                     self.experience_recorder.seal_closed_trade(
@@ -608,6 +616,47 @@ class PureKronosBotRunner:
             )
             self._save_state()
             return closed
+
+    def _emit_to_unified_ledger(self, closed: ClosedPaperTrade) -> None:
+        """Non-blocking bridge emitting closed paper trades to unified_trade_ledger.db for APHA."""
+        try:
+            from datetime import datetime, timezone
+            from ledger.writer import UnifiedLedgerWriter
+
+            if not hasattr(self, "_unified_ledger_writer") or self._unified_ledger_writer is None:
+                self._unified_ledger_writer = UnifiedLedgerWriter(start_async_worker=True)
+
+            ts_open = datetime.fromtimestamp(closed.opened_at_ms / 1000.0, tz=timezone.utc).isoformat()
+            ts_close = datetime.fromtimestamp(closed.closed_at_ms / 1000.0, tz=timezone.utc).isoformat()
+            tf_tag = str(getattr(self.config, "timeframe", "1h")).upper()
+            self._unified_ledger_writer.enqueue_trade({
+                "trade_id": closed.position_id,
+                "timestamp_open": ts_open,
+                "timestamp_close": ts_close,
+                "bot_id": self.bot_source,
+                "mode": "PAPER",
+                "strategy_tag": f"KRONOS_PURE_{tf_tag}",
+                "symbol": closed.symbol,
+                "side": "LONG" if str(closed.direction).upper() in ("LONG", "BUY") else "SHORT",
+                "entry_price": Decimal(str(closed.entry_price)),
+                "exit_price": Decimal(str(closed.exit_price)),
+                "position_size": Decimal(str(closed.quantity)),
+                "fees_paid": Decimal(str(closed.fees_and_funding_usd)),
+                "slippage_bps": Decimal("2.0"),
+                "net_pnl": Decimal(str(closed.net_pnl_usd)),
+                "net_pnl_pct": Decimal(str(closed.net_return_pct)),
+                "exit_reason": closed.exit_reason,
+                "market_regime_snapshot": {
+                    "timeframe": tf_tag,
+                    "exit_reason": closed.exit_reason,
+                    "p_dir": closed.p_dir,
+                    "p_tp_predicted": closed.p_tp_predicted,
+                    "ev_net_predicted_pct": closed.ev_net_predicted_pct,
+                    "regime": "UNKNOWN",
+                },
+            })
+        except Exception as exc:
+            logger.debug("Unified ledger bridge emit skipped: %s", exc)
 
     def _manage_active_positions(self, candles_by_sym: Dict[str, pd.DataFrame]) -> None:
         now_ms = int(time.time() * 1000)
@@ -899,8 +948,9 @@ class PureKronosBotRunner:
     def get_state_snapshot(self) -> Dict[str, Any]:
         now_ms = int(time.time() * 1000)
         # Next UTC hour close countdown (real clock math, never hard-coded 50:04)
-        sec_into_hour = int(time.time()) % 3600
-        next_close_sec = 3600 - sec_into_hour
+        interval_sec = self._interval_seconds()
+        sec_into_bar = int(time.time()) % interval_sec
+        next_close_sec = interval_sec - sec_into_bar
 
         model_status = self.registry.status()
         if not model_status["any_loaded"]:
